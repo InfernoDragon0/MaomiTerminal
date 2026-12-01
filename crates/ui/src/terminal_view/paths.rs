@@ -115,6 +115,17 @@ fn location_paren(text: &[char]) -> Option<usize> {
 }
 
 /// `src/main.rs:42:7`, `a.py:3` and `x.cs(12,5)` without the location.
+/// The line number of a `:line[:col]` or `(line[,col])` suffix on `token`, if any.
+pub(crate) fn location_line(token: &str) -> Option<u32> {
+    let rest = &token[strip_location(token).len()..];
+    let digits: String = rest
+        .chars()
+        .skip_while(|c| !c.is_ascii_digit())
+        .take_while(char::is_ascii_digit)
+        .collect();
+    digits.parse().ok().filter(|&line| line > 0)
+}
+
 fn strip_location(token: &str) -> &str {
     let chars: Vec<char> = token.chars().collect();
     if let Some(open) = location_paren(&chars) {
@@ -145,6 +156,15 @@ mod tests {
         let text: Vec<char> = line.chars().collect();
         let col = line[..line.find(needle).unwrap()].chars().count();
         path_at(&text, col).map(|(_, _, path)| path)
+    }
+
+    #[test]
+    fn location_lines() {
+        assert_eq!(location_line("src/main.rs:42"), Some(42));
+        assert_eq!(location_line("src/main.rs:42:7"), Some(42));
+        assert_eq!(location_line("Program.cs(12,5)"), Some(12));
+        assert_eq!(location_line(r"C:\x\a.rs"), None);
+        assert_eq!(location_line("a.rs"), None);
     }
 
     #[test]

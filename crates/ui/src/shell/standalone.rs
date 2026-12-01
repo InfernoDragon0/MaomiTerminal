@@ -189,7 +189,7 @@ impl Standalone {
 
     fn strip_state(&self, cx: &App) -> StripState {
         StripState {
-            title: self.pane.read(cx).title().into(),
+            title: self.pane.read(cx).title(cx).into(),
             outline: self.overlay_text,
         }
     }
@@ -355,7 +355,7 @@ impl Render for Standalone {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Theme::current(cx).palette();
         let backdrop = |c: crate::Color| c.to_hsla().opacity(self.opacity);
-        let title: SharedString = self.pane.read(cx).title().into();
+        let title: SharedString = self.pane.read(cx).title(cx).into();
         // Overlay text also outlines the title bar, which shares the faded backdrop.
         let outline = self.overlay_text;
         let attach = self.origin.upgrade().is_some().then(|| {

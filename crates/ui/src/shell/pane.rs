@@ -1,6 +1,6 @@
-//! One terminal pane: a 28 px header (drawer pill, shell name, running dot, split and close
-//! buttons) over a [`TerminalView`], wrapped in the focus ring. Its file drawer shows in the
-//! window's Files dock, or beside the terminal in a detached window.
+//! One pane: a 28 px header (drawer pill, shell name, running dot, split and close buttons)
+//! over a [`TerminalView`] or a Claude chat ([`ChatPanel`]), wrapped in the focus ring. Its
+//! file drawer shows in the window's Files dock, or beside the body in a detached window.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -19,6 +19,7 @@ use maomi_term::{PromptState, PtySession, SessionOptions, Shell, ShellKind};
 
 use super::actions::ToggleDrawer;
 use super::agent::{self, AgentState, AgentStatus, StatusRead};
+use super::chat::{ChatPanel, ChatPanelEvent};
 use super::drawer::{self, DragPreview, DraggedPath, DrawerEvent, FileDrawer};
 use super::standalone::outlined;
 use super::tree::DropZone;
@@ -58,8 +59,14 @@ pub enum PaneEvent {
     },
 }
 
+/// What a pane shows below its header.
+enum Body {
+    Terminal(Entity<TerminalView>),
+    Chat(Entity<ChatPanel>),
+}
+
 pub struct Pane {
-    terminal: Entity<TerminalView>,
+    body: Body,
     /// Short shell name for headers and titles (`pwsh`, `cmd`, `bash`).
     shell_name: String,
     /// Title set by the program (OSC 0/2), when it is a real title.
@@ -99,7 +106,7 @@ pub struct Pane {
     /// Overlay text: the header's name and status get the terminal's black outline too.
     text_outline: bool,
     _agent_poll: Option<Task<()>>,
-    _terminal_events: Subscription,
+    _body_events: Subscription,
 }
 
 /// How often a pane looks at its agent status file.
@@ -137,9 +144,10 @@ impl Pane {
             view.set_backdrop_opacity(0., cx);
             view
         });
-        let subscription = Self::watch_terminal(&terminal, window, cx);
+        let body = Body::Terminal(terminal);
+        let subscription = Self::watch_body(&body, window, cx);
         Self {
-            terminal,
+            body,
             shell_name,
             title: None,
             cwd,
@@ -163,7 +171,47 @@ impl Pane {
             backdrop: 1.,
             text_outline: false,
             _agent_poll: agent_poll,
-            _terminal_events: subscription,
+            _body_events: subscription,
+        }
+    }
+
+    /// A Claude pane in `cwd`; `resume` continues that Claude session.
+    pub fn new_chat(
+        cwd: PathBuf,
+        resume: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let chat = cx.new(|cx| ChatPanel::new(cwd.clone(), resume, window, cx));
+        let body = Body::Chat(chat);
+        let subscription = Self::watch_body(&body, window, cx);
+        Self {
+            body,
+            shell_name: "Claude".into(),
+            title: None,
+            cwd: Some(cwd),
+            prompt: PromptState::Unknown,
+            command: None,
+            command_epoch: 0,
+            exited: false,
+            // Only quotes paths typed into a shell; a chat takes them as plain text.
+            shell_kind: ShellKind::Sh,
+            picked_shell: None,
+            remote: false,
+            drawer: None,
+            drawer_open: false,
+            drawer_width: drawer::DEFAULT_WIDTH,
+            drawer_follow: false,
+            resizing: None,
+            agent: None,
+            agent_seen: None,
+            prompt_back_at: 0,
+            needs_you: false,
+            detached: None,
+            backdrop: 1.,
+            text_outline: false,
+            _agent_poll: None,
+            _body_events: subscription,
         }
     }
 
@@ -233,7 +281,10 @@ impl Pane {
 
     /// The agent's state for the session row and header: its status file, else "needs you"
     /// after a bell or notification.
-    pub fn agent_status(&self) -> Option<AgentStatus> {
+    pub fn agent_status(&self, cx: &App) -> Option<AgentStatus> {
+        if let Body::Chat(chat) = &self.body {
+            return chat.read(cx).status();
+        }
         self.agent.clone().or_else(|| {
             self.needs_you.then_some(AgentStatus {
                 state: AgentState::NeedsYou,
@@ -244,28 +295,38 @@ impl Pane {
         })
     }
 
-    fn watch_terminal(
-        terminal: &Entity<TerminalView>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Subscription {
-        cx.subscribe_in(
-            terminal,
-            window,
-            |pane, _, event: &TerminalViewEvent, window, cx| match event {
-                TerminalViewEvent::OpenFolder(path) => {
-                    pane.show_in_drawer(path.clone(), window, cx)
-                }
-                event => pane.on_terminal_event(event, cx),
-            },
-        )
+    fn watch_body(body: &Body, window: &mut Window, cx: &mut Context<Self>) -> Subscription {
+        match body {
+            Body::Terminal(terminal) => cx.subscribe_in(
+                terminal,
+                window,
+                |pane, _, event: &TerminalViewEvent, window, cx| match event {
+                    TerminalViewEvent::OpenFolder(path) => {
+                        pane.show_in_drawer(path.clone(), window, cx)
+                    }
+                    event => pane.on_terminal_event(event, cx),
+                },
+            ),
+            Body::Chat(chat) => {
+                cx.subscribe_in(chat, window, |_, _, event: &ChatPanelEvent, _, cx| {
+                    match event {
+                        ChatPanelEvent::Changed => {
+                            cx.emit(PaneEvent::Changed);
+                            cx.notify();
+                        }
+                    }
+                })
+            }
+        }
     }
 
     /// The pane moved to `window` (detached into its own window): its window-bound listeners
     /// follow it, and the drawer is rebuilt because its inputs belong to the old window.
     pub fn rehome(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.terminal.update(cx, |view, cx| view.rehome(window, cx));
-        self._terminal_events = Self::watch_terminal(&self.terminal, window, cx);
+        if let Body::Terminal(terminal) = &self.body {
+            terminal.update(cx, |view, cx| view.rehome(window, cx));
+        }
+        self._body_events = Self::watch_body(&self.body, window, cx);
         if let Some(layout) = self.drawer_layout(cx) {
             self.drawer = None;
             self.restore_drawer(layout, window, cx);
@@ -306,8 +367,9 @@ impl Pane {
     /// Overlay text (white with a black outline) for a faded detached window.
     pub fn set_text_outline(&mut self, outline: bool, cx: &mut Context<Self>) {
         self.text_outline = outline;
-        self.terminal
-            .update(cx, |view, cx| view.set_text_outline(outline, cx));
+        if let Body::Terminal(terminal) = &self.body {
+            terminal.update(cx, |view, cx| view.set_text_outline(outline, cx));
+        }
         cx.notify();
     }
 
@@ -387,7 +449,9 @@ impl Pane {
             .unwrap_or_else(|| PathBuf::from("."));
         let follow = self.drawer_follow;
         let drawer = if self.remote {
-            let handle = self.terminal.read(cx).ssh_handle().cloned();
+            let handle = self
+                .terminal()
+                .and_then(|t| t.read(cx).ssh_handle().cloned());
             let drawer = cx.new(|cx| FileDrawer::new_remote(follow, window, cx));
             if let Some(handle) = handle {
                 drawer.update(cx, |d, cx| d.set_remote(handle, cx));
@@ -421,9 +485,13 @@ impl Pane {
                     .as_ref()
                     .is_some_and(|(d, _)| d.read(cx).follow());
                 // Only at a prompt: typing `cd` into a running program would feed it input.
-                if follow && !self.exited && !self.is_busy(cx) {
+                if follow
+                    && !self.exited
+                    && !self.is_busy(cx)
+                    && let Some(terminal) = self.terminal()
+                {
                     let line = format!("{}\r", cd_command(self.shell_kind, dir));
-                    self.terminal.read(cx).session().write(line);
+                    terminal.read(cx).session().write(line);
                 }
             }
         }
@@ -431,13 +499,42 @@ impl Pane {
 
     /// Types `path` (quoted for the shell) and a space at the cursor, then focuses the terminal.
     fn insert_path(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
-        let text = format!("{} ", quote_path(self.shell_kind, path));
-        self.terminal.read(cx).insert_text(&text);
-        self.terminal.focus_handle(cx).focus(window, cx);
+        match &self.body {
+            Body::Terminal(terminal) => {
+                let text = format!("{} ", quote_path(self.shell_kind, path));
+                terminal.read(cx).insert_text(&text);
+            }
+            Body::Chat(chat) => {
+                let text = format!("{} ", path.display());
+                chat.update(cx, |chat, cx| chat.insert_text(&text, cx));
+            }
+        }
+        self.focus_handle(cx).focus(window, cx);
     }
 
-    pub fn terminal(&self) -> &Entity<TerminalView> {
-        &self.terminal
+    /// Types `text` into the body without Enter: the shell's line or the chat's composer.
+    fn insert_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        match &self.body {
+            Body::Terminal(terminal) => terminal.read(cx).insert_text(text),
+            Body::Chat(chat) => chat.update(cx, |chat, cx| chat.insert_text(text, cx)),
+        }
+        self.focus_handle(cx).focus(window, cx);
+    }
+
+    /// The terminal; None for a Claude pane.
+    pub fn terminal(&self) -> Option<&Entity<TerminalView>> {
+        match &self.body {
+            Body::Terminal(terminal) => Some(terminal),
+            Body::Chat(_) => None,
+        }
+    }
+
+    /// The chat of a Claude pane.
+    pub fn chat(&self) -> Option<&Entity<ChatPanel>> {
+        match &self.body {
+            Body::Chat(chat) => Some(chat),
+            Body::Terminal(_) => None,
+        }
     }
 
     pub fn shell_name(&self) -> &str {
@@ -472,18 +569,30 @@ impl Pane {
     }
 
     /// The pane's name in its header and the Sessions dock: the program's title (Claude Code
-    /// sets one per conversation), else the shell's name.
-    pub fn name(&self) -> &str {
-        self.title.as_deref().unwrap_or(&self.shell_name)
+    /// sets one per conversation) or the chat's title, else the shell's name.
+    pub fn name(&self, cx: &App) -> String {
+        if let Body::Chat(chat) = &self.body {
+            return chat.read(cx).title().unwrap_or("New chat").to_owned();
+        }
+        self.title.clone().unwrap_or_else(|| self.shell_name.clone())
     }
 
-    /// The running program set a title (OSC 0/2).
-    pub fn has_program_title(&self) -> bool {
-        self.title.is_some()
+    /// The running program set a title (OSC 0/2), or the chat has one.
+    pub fn has_program_title(&self, cx: &App) -> bool {
+        match &self.body {
+            Body::Chat(chat) => chat.read(cx).title().is_some(),
+            Body::Terminal(_) => self.title.is_some(),
+        }
     }
 
-    /// Tab title: the program's title, else `shell cwd`.
-    pub fn title(&self) -> String {
+    /// Tab title: the program's title, else `shell cwd`; a chat's is `Claude · title`.
+    pub fn title(&self, cx: &App) -> String {
+        if let Body::Chat(chat) = &self.body {
+            return match chat.read(cx).title() {
+                Some(title) => format!("Claude \u{b7} {title}"),
+                None => format!("Claude {}", self.cwd.as_deref().map(display_path).unwrap_or_default()),
+            };
+        }
         match &self.title {
             Some(title) => title.clone(),
             None => match &self.cwd {
@@ -511,11 +620,15 @@ impl Pane {
         if self.exited {
             return false;
         }
+        let terminal = match &self.body {
+            Body::Chat(chat) => return chat.read(cx).is_busy(),
+            Body::Terminal(terminal) => terminal,
+        };
         match self.prompt {
             PromptState::Running => true,
             PromptState::Prompt => false,
             PromptState::Unknown => {
-                let session = self.terminal.read(cx).session().clone();
+                let session = terminal.read(cx).session().clone();
                 session.pid().is_some_and(super::process::has_children)
             }
         }
@@ -537,7 +650,9 @@ impl Pane {
                 return;
             }
             TerminalViewEvent::Connected => {
-                let handle = self.terminal.read(cx).ssh_handle().cloned();
+                let handle = self
+                    .terminal()
+                    .and_then(|t| t.read(cx).ssh_handle().cloned());
                 if let (Some((drawer, _)), Some(handle)) = (&self.drawer, handle) {
                     drawer.update(cx, |d, cx| d.set_remote(handle, cx));
                 }
@@ -613,7 +728,7 @@ impl Pane {
     /// Finds the program the running command started. OSC 133 C arrives before the shell
     /// spawns it, so the lookup retries a few times.
     fn look_up_command(&mut self, cx: &mut Context<Self>) {
-        let Some(pid) = self.terminal.read(cx).session().pid() else {
+        let Some(pid) = self.terminal().and_then(|t| t.read(cx).session().pid()) else {
             return;
         };
         let epoch = self.command_epoch;
@@ -649,25 +764,28 @@ impl EventEmitter<PaneEvent> for Pane {}
 
 impl Focusable for Pane {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
-        self.terminal.focus_handle(cx)
+        match &self.body {
+            Body::Terminal(terminal) => terminal.focus_handle(cx),
+            Body::Chat(chat) => chat.focus_handle(cx),
+        }
     }
 }
 
 impl Render for Pane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Theme::current(cx).palette();
-        let focused = self.terminal.focus_handle(cx).is_focused(window);
+        let focused = self.focus_handle(cx).contains_focused(window, cx);
         let running = self.is_running();
         // An agent's state replaces the plain running dot and command name.
         let status = self
-            .agent_status()
+            .agent_status(cx)
             .filter(|_| !self.exited)
             .map(|a| (agent::color(&a, p), Some(a.label())))
             .or_else(|| running.then(|| (p.now, self.command.clone())));
 
-        let drag_label: SharedString = self.title().into();
+        let drag_label: SharedString = self.title(cx).into();
         let outline = self.text_outline;
-        let name = self.name().to_owned();
+        let name = self.name(cx);
         // Overlay text lifts the header's text too, like the terminal's.
         let (name_color, muted) = if outline {
             (gpui_kit::white(), p.fg.lifted(0.82).to_hsla())
@@ -826,7 +944,7 @@ impl Render for Pane {
 
         // An agent blocked on the user pulses the border (and a soft glow) in its colour.
         let alert = self
-            .agent_status()
+            .agent_status(cx)
             .filter(|a| a.pulses() && !self.exited)
             .map(|a| agent::color(&a, p).to_hsla());
         match alert {
@@ -909,8 +1027,7 @@ impl Pane {
                     }))
                     // A Workbench card's prompt, typed without Enter so it can be read first.
                     .on_drop(cx.listener(|pane, dragged: &DraggedCard, window, cx| {
-                        pane.terminal.read(cx).insert_text(&dragged.prompt);
-                        pane.terminal.focus_handle(cx).focus(window, cx);
+                        pane.insert_text(&dragged.prompt, window, cx);
                     }))
                     // Files dropped from Explorer / Finder too.
                     .on_drop(cx.listener(|pane, paths: &ExternalPaths, window, cx| {
@@ -918,7 +1035,10 @@ impl Pane {
                             pane.insert_path(path, window, cx);
                         }
                     }))
-                    .child(self.terminal.clone()),
+                    .map(|d| match &self.body {
+                        Body::Terminal(terminal) => d.child(terminal.clone()),
+                        Body::Chat(chat) => d.child(chat.clone()),
+                    }),
             )
             .children(zones)
     }

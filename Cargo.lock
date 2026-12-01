@@ -4715,6 +4715,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "maomi-chat"
+version = "0.4.0"
+dependencies = [
+ "async-channel",
+ "chrono",
+ "maomi-workbench",
+ "regex",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
 name = "maomi-config"
 version = "0.4.0"
 dependencies = [

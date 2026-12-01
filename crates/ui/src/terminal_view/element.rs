@@ -677,15 +677,16 @@ impl TerminalElement {
                         input::path_at(&snapshot, row, col, session.cwd().as_deref())
                         && let LinkTarget::Path(path) = link.target
                     {
+                        let line = input::path_line_at(&snapshot, row, col);
                         let known = state.borrow().paths.get(&path);
                         match known {
-                            Some(Some(is_dir)) => open_path(path, is_dir, &view, cx),
+                            Some(Some(is_dir)) => open_path(path, is_dir, line, &view, cx),
                             Some(None) => {}
                             None => {
                                 let view = view.clone();
                                 probe(path, &state, window, cx, move |_, path, kind, _, cx| {
                                     if let Some(is_dir) = kind {
-                                        open_path(path, is_dir, &view, cx);
+                                        open_path(path, is_dir, line, &view, cx);
                                     }
                                 });
                             }
@@ -912,12 +913,19 @@ fn probe(
     .detach();
 }
 
-/// A file opens in its default app; a folder goes to the pane, which shows it in the drawer.
-fn open_path(path: PathBuf, is_dir: bool, view: &WeakEntity<TerminalView>, cx: &mut App) {
+/// A file opens in the code editor at `line` (or its default app); a folder goes to the pane,
+/// which shows it in the drawer.
+fn open_path(
+    path: PathBuf,
+    is_dir: bool,
+    line: Option<u32>,
+    view: &WeakEntity<TerminalView>,
+    cx: &mut App,
+) {
     if is_dir {
         _ = view.update(cx, |_, cx| cx.emit(TerminalViewEvent::OpenFolder(path)));
     } else {
-        cx.open_with_system(&path);
+        crate::editor::open_file(&path, line, cx);
     }
 }
 

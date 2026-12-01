@@ -42,6 +42,14 @@ const MAX_ENTRIES: usize = 10_000;
 const ROW_HEIGHT: f32 = 24.;
 /// How often running transfers redraw their progress.
 const PROGRESS_TICK: Duration = Duration::from_millis(120);
+/// Tooltip of the header button that shows the drawer's folder in the OS file manager.
+const REVEAL_LABEL: &str = if cfg!(target_os = "macos") {
+    "Show in Finder"
+} else if cfg!(windows) {
+    "Open in Explorer"
+} else {
+    "Open in file manager"
+};
 
 /// Drag payload of a drawer row; the terminal accepts it as a drop.
 #[derive(Debug, Clone)]
@@ -823,6 +831,16 @@ impl FileDrawer {
                             )
                             .child(
                                 Icon::new(gpui_kit::assets::IconName::FolderSearch).size(px(14.)),
+                            ),
+                    )
+                    .child(
+                        toggle_button("drawer-reveal", false, false, p)
+                            .tooltip(|window, cx| Tooltip::new(REVEAL_LABEL).build(window, cx))
+                            .on_click(cx.listener(|drawer, _, _, cx| {
+                                cx.open_with_system(&drawer.dir)
+                            }))
+                            .child(
+                                Icon::new(gpui_kit::assets::IconName::ExternalLink).size(px(14.)),
                             ),
                     )
                 }

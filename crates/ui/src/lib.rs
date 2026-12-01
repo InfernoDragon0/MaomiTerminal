@@ -7,6 +7,7 @@
 mod assets;
 mod color;
 mod component;
+mod editor;
 mod fonts;
 mod palette;
 mod repo;

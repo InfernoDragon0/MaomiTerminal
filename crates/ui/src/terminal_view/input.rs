@@ -351,6 +351,14 @@ pub(crate) fn path_at(
     })
 }
 
+/// The `:line` of the file path token under cell (`row`, `col`), when it has one.
+pub(crate) fn path_line_at(snapshot: &GridSnapshot, row: usize, col: usize) -> Option<u32> {
+    let (_, cells, at) = wrapped_line(snapshot, row, col)?;
+    let text = line_text(&cells);
+    let (start, end, _) = paths::path_at(&text, at)?;
+    paths::location_line(&text[start..end].iter().collect::<String>())
+}
+
 /// One char per column; the right half of a wide char becomes a space so columns line up.
 fn line_text(cells: &[&SnapshotCell]) -> Vec<char> {
     cells

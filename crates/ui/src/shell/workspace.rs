@@ -17,7 +17,7 @@ use gpui_kit::{
     PathPromptOptions, PromptLevel, Render, SharedString, StatefulInteractiveElement as _,
     Styled as _, Subscription, Window, WindowBounds, div, linear_color_stop, linear_gradient, px,
 };
-use maomi_config::{PaneLayout, ShellLayout, TabLayout, WindowLayout};
+use maomi_config::{ClaudeLayout, PaneLayout, ShellLayout, TabLayout, WindowLayout};
 use maomi_term::{PtySession, SessionOptions, Shell, available_shells, default_shell};
 
 use super::agent;
@@ -38,6 +38,13 @@ use super::{LaunchOptions, actions::*};
 use crate::updates::{self, UpdateState};
 use crate::{Mode, Palette, Skin, TerminalViewEvent, Theme, set_theme, settings};
 use maomi_workbench::DeepLink;
+
+/// What a new tab or pane runs.
+enum NewPane {
+    /// None = the default shell.
+    Shell(Option<Shell>),
+    Claude,
+}
 
 struct Tab {
     id: u64,
@@ -204,8 +211,20 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Option<PaneTree<Entity<Pane>>> {
         match node {
-            PaneLayout::Pane { cwd, drawer, shell } => {
+            PaneLayout::Pane {
+                cwd,
+                drawer,
+                shell,
+                claude,
+            } => {
                 let cwd = cwd.filter(|dir| dir.is_dir());
+                if let Some(claude) = claude {
+                    let pane = self.spawn_chat_pane(cwd, claude.session_id, window, cx);
+                    if let Some(drawer) = drawer {
+                        pane.update(cx, |pane, cx| pane.restore_drawer(drawer, window, cx));
+                    }
+                    return Some(PaneTree::Leaf(pane));
+                }
                 // A shell that was uninstalled since falls back to the default one.
                 let shell = shell.filter(|s| s.program.is_file()).map(|s| {
                     Shell::with_args(s.program, s.args.into_iter().map(Into::into).collect())
@@ -255,6 +274,9 @@ impl Workspace {
                             .iter()
                             .map(|a| a.to_string_lossy().into_owned())
                             .collect(),
+                    }),
+                    claude: pane.read(cx).chat().map(|chat| ClaudeLayout {
+                        session_id: chat.read(cx).session_id().map(str::to_owned),
                     }),
                 },
                 PaneTree::Split { axis, children, .. } => PaneLayout::Split {
@@ -338,7 +360,7 @@ impl Workspace {
         let options = settings::session_options(&settings::config(cx));
         let session = ssh::placeholder(&host, options.clone())?;
         let pane = self.add_pane(session, options, window, cx);
-        let terminal = pane.read(cx).terminal().clone();
+        let terminal = pane.read(cx).terminal()?.clone();
         // The Hosts dot goes back to idle when a connected session ends.
         let id = host.id.clone();
         cx.subscribe(&terminal, move |_, _, event: &TerminalViewEvent, cx| {
@@ -362,10 +384,34 @@ impl Workspace {
         let config = settings::config(cx);
         let pane = cx.new(|cx| Pane::new(session, options, window, cx));
         let smooth = self.launch.smooth_scroll;
-        pane.read(cx).terminal().clone().update(cx, |view, cx| {
-            settings::apply_to_view(view, &config, smooth, cx);
-        });
+        if let Some(terminal) = pane.read(cx).terminal().cloned() {
+            terminal.update(cx, |view, cx| {
+                settings::apply_to_view(view, &config, smooth, cx);
+            });
+        }
+        self.watch_pane(&pane, window, cx);
+        pane
+    }
 
+    /// A Claude pane in `cwd` (the startup folder when None); `resume` continues that session.
+    fn spawn_chat_pane(
+        &mut self,
+        cwd: Option<PathBuf>,
+        resume: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<Pane> {
+        let cwd = cwd
+            .or_else(|| settings::session_options(&settings::config(cx)).cwd)
+            .or_else(std::env::home_dir)
+            .unwrap_or_else(|| PathBuf::from("."));
+        let pane = cx.new(|cx| Pane::new_chat(cwd, resume, window, cx));
+        self.watch_pane(&pane, window, cx);
+        pane
+    }
+
+    /// Subscribes the workspace to a new pane's events and focus.
+    fn watch_pane(&mut self, pane: &Entity<Pane>, window: &mut Window, cx: &mut Context<Self>) {
         let events = cx.subscribe_in(&pane, window, |ws, pane, event: &PaneEvent, window, cx| {
             ws.on_pane_event(pane.clone(), event, window, cx)
         });
@@ -379,7 +425,6 @@ impl Workspace {
         });
         self.pane_subscriptions
             .insert(pane.entity_id(), [events, focus]);
-        pane
     }
 
     /// Opens `pane` as a new tab, or beside the focused pane.
@@ -414,19 +459,19 @@ impl Workspace {
     }
 
     fn new_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.new_tab_in(None, None, window, cx);
+        self.new_tab_in(None, NewPane::Shell(None), window, cx);
     }
 
-    /// The new-tab button and its shell menu (`shell`: None = the default shell): asks for the
-    /// folder first when Settings say so. Cancelling still opens the tab, in the startup folder.
-    fn new_tab_from_button(
-        &mut self,
-        shell: Option<Shell>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    /// Ctrl+Shift+A: a Claude tab in the startup folder, like Ctrl+Shift+T for shells.
+    fn new_claude_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.new_tab_in(None, NewPane::Claude, window, cx);
+    }
+
+    /// The new-tab button and its menu: asks for the folder first when Settings say so.
+    /// Cancelling still opens the tab, in the startup folder.
+    fn new_tab_from_button(&mut self, kind: NewPane, window: &mut Window, cx: &mut Context<Self>) {
         if !settings::config(cx).shell.pick_folder_for_new_tab {
-            self.new_tab_in(None, shell, window, cx);
+            self.new_tab_in(None, kind, window, cx);
             return;
         }
         let picked = cx.prompt_for_paths(PathPromptOptions {
@@ -440,7 +485,7 @@ impl Workspace {
                 Ok(Ok(Some(paths))) => paths.into_iter().next(),
                 _ => None,
             };
-            _ = ws.update_in(cx, |ws, window, cx| ws.new_tab_in(dir, shell, window, cx));
+            _ = ws.update_in(cx, |ws, window, cx| ws.new_tab_in(dir, kind, window, cx));
         })
         .detach();
     }
@@ -448,11 +493,15 @@ impl Workspace {
     fn new_tab_in(
         &mut self,
         cwd: Option<PathBuf>,
-        shell: Option<Shell>,
+        kind: NewPane,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(pane) = self.spawn_pane(cwd, shell, window, cx) else {
+        let pane = match kind {
+            NewPane::Shell(shell) => self.spawn_pane(cwd, shell, window, cx),
+            NewPane::Claude => Some(self.spawn_chat_pane(cwd, None, window, cx)),
+        };
+        let Some(pane) = pane else {
             return;
         };
         self.next_id += 1;
@@ -488,11 +537,17 @@ impl Workspace {
         let Some(tab) = self.tab_of(target) else {
             return;
         };
-        // New panes start where the pane they split from is, in the same shell.
+        // New panes start where the pane they split from is, in the same shell; splitting a
+        // Claude pane starts a new chat there.
         let cwd = target.read(cx).cwd().map(PathBuf::from);
-        let shell = target.read(cx).picked_shell().cloned();
-        let Some(pane) = self.spawn_pane(cwd, shell, window, cx) else {
-            return;
+        let pane = if target.read(cx).chat().is_some() {
+            self.spawn_chat_pane(cwd, None, window, cx)
+        } else {
+            let shell = target.read(cx).picked_shell().cloned();
+            let Some(pane) = self.spawn_pane(cwd, shell, window, cx) else {
+                return;
+            };
+            pane
         };
         let mut next_id = self.next_id;
         self.tabs[tab]
@@ -533,9 +588,11 @@ impl Workspace {
         let smooth = self.launch.smooth_scroll;
         for tab in &self.tabs {
             for pane in tab.tree.leaves() {
-                pane.read(cx).terminal().clone().update(cx, |view, cx| {
-                    settings::apply_to_view(view, &config, smooth, cx);
-                });
+                if let Some(terminal) = pane.read(cx).terminal().cloned() {
+                    terminal.update(cx, |view, cx| {
+                        settings::apply_to_view(view, &config, smooth, cx);
+                    });
+                }
             }
         }
         cx.notify();
@@ -952,8 +1009,10 @@ impl Workspace {
     ) {
         match event {
             SnippetsEvent::RunInFocused(command) => {
-                if let Some(pane) = self.focused_pane() {
-                    pane.read(cx).terminal().read(cx).run_command(command);
+                if let Some(pane) = self.focused_pane()
+                    && let Some(terminal) = pane.read(cx).terminal()
+                {
+                    terminal.read(cx).run_command(command);
                     self.focus_pane(&pane, window, cx);
                 }
             }
@@ -962,19 +1021,21 @@ impl Workspace {
                     .tabs
                     .iter()
                     .enumerate()
-                    .map(|(i, tab)| {
+                    // Snippets run in shells; Claude tabs are left out.
+                    .filter_map(|(i, tab)| {
                         let pane = tab.focused.read(cx);
+                        let terminal = pane.terminal()?.downgrade();
                         let mut detail = pane.shell_name().to_owned();
                         if i == self.active {
                             detail.push_str(" \u{b7} current tab");
                         }
-                        TabChoice {
-                            label: pane.title().into(),
+                        Some(TabChoice {
+                            label: pane.title(cx).into(),
                             detail: detail.into(),
                             busy: pane.is_busy(cx),
                             checked: i == self.active,
-                            terminal: pane.terminal().downgrade(),
-                        }
+                            terminal,
+                        })
                     })
                     .collect();
                 snippets::open_tab_picker(command.clone(), choices, window, cx);
@@ -1310,7 +1371,7 @@ impl Workspace {
         let tabs = self.tabs.iter().enumerate().map(|(i, tab)| {
             // Like Settings, a board in the centre leaves no tab active.
             let on = i == self.active && !self.show_board && !self.show_mockups && !self.show_repo;
-            let title: SharedString = tab.focused.read(cx).title().into();
+            let title: SharedString = tab.focused.read(cx).title(cx).into();
             let id = tab.id;
             let (hover_bg, emph, x_hover) = (
                 p.surface_2.to_hsla(),
@@ -1486,7 +1547,9 @@ impl Workspace {
                 )
                 .child(
                     title_button("new-tab", IconName::Plus, "New tab (Ctrl+Shift+T)", p).on_click(
-                        cx.listener(|ws, _, window, cx| ws.new_tab_from_button(None, window, cx)),
+                        cx.listener(|ws, _, window, cx| {
+                            ws.new_tab_from_button(NewPane::Shell(None), window, cx)
+                        }),
                     ),
                 )
                 .child(self.render_shell_menu(cx))
@@ -1548,14 +1611,25 @@ impl Workspace {
                         let label = shell.display_name();
                         menu = menu.item(PopupMenuItem::new(label).checked(checked).on_click(
                             move |_, window, cx| {
-                                let shell = Some(shell.clone());
+                                let kind = NewPane::Shell(Some(shell.clone()));
                                 _ = ws
-                                    .update(cx, |ws, cx| ws.new_tab_from_button(shell, window, cx));
+                                    .update(cx, |ws, cx| ws.new_tab_from_button(kind, window, cx));
                             },
                         ));
                     }
+                    let claude = ws.clone();
                     let ws = ws.clone();
                     menu.separator()
+                        .item(
+                            PopupMenuItem::new("Claude (Ctrl+Shift+A)")
+                                .icon(Icon::new(gpui_kit::assets::IconName::Sparkles))
+                                .on_click(move |_, window, cx| {
+                                    _ = claude.update(cx, |ws, cx| {
+                                        ws.new_tab_from_button(NewPane::Claude, window, cx)
+                                    });
+                                }),
+                        )
+                        .separator()
                         .item(PopupMenuItem::new("Default shell: Settings…").on_click(
                             move |_, window, cx| {
                                 _ = ws.update(cx, |ws, cx| {
@@ -1875,7 +1949,7 @@ impl Workspace {
         let active = index == self.active;
         let collapsed = self.collapsed.contains(&id);
         let panes = tab.tree.leaves();
-        let title: SharedString = tab.focused.read(cx).title().into();
+        let title: SharedString = tab.focused.read(cx).title(cx).into();
         let (hover, tint, ring) = (
             p.surface_2.to_hsla(),
             p.accent_soft.to_hsla(),
@@ -1967,7 +2041,7 @@ impl Workspace {
     ) -> AnyElement {
         let data = pane.read(cx);
         let hover = p.surface_2.to_hsla();
-        let agent = data.agent_status().filter(|_| !data.has_exited());
+        let agent = data.agent_status(cx).filter(|_| !data.has_exited());
         let (dot, detail, detail_color) = if data.has_exited() {
             (p.muted, "exited".to_owned(), p.muted)
         } else if agent.is_none() && data.is_detached() {
@@ -1982,9 +2056,9 @@ impl Workspace {
             let cwd = data.cwd().map(display_path).unwrap_or_default();
             (p.ok, cwd, p.muted)
         };
-        let name: SharedString = data.title().into();
-        let shell = data.name().to_owned();
-        let two_lines = data.has_program_title();
+        let name: SharedString = data.title(cx).into();
+        let shell = data.name(cx);
+        let two_lines = data.has_program_title(cx);
         let dragged = DraggedSession {
             pane: pane.clone(),
             from_tab: tab,
@@ -2091,7 +2165,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let id = pane.entity_id().as_u64() as usize;
-        let name = pane.read(cx).name().to_owned();
+        let name = pane.read(cx).name(cx);
         let (back, show) = (pane.downgrade(), pane.downgrade());
         div()
             .size_full()
@@ -2168,13 +2242,18 @@ impl Workspace {
             .focused_pane()
             .map(|pane| {
                 let pane = pane.read(cx);
-                let size = pane.terminal().read(cx).session().size();
-                format!(
-                    "{} \u{b7} {}\u{d7}{}",
-                    pane.shell_name(),
-                    size.columns,
-                    size.rows
-                )
+                match pane.terminal() {
+                    Some(terminal) => {
+                        let size = terminal.read(cx).session().size();
+                        format!(
+                            "{} \u{b7} {}\u{d7}{}",
+                            pane.shell_name(),
+                            size.columns,
+                            size.rows
+                        )
+                    }
+                    None => pane.shell_name().to_owned(),
+                }
             })
             .unwrap_or_default();
         let mode = if theme.effective_mode() == Mode::Dark {
@@ -2210,6 +2289,9 @@ impl Render for Workspace {
         div()
             .key_context(super::KEY_CONTEXT)
             .on_action(cx.listener(|ws, _: &NewTab, window, cx| ws.new_tab(window, cx)))
+            .on_action(
+                cx.listener(|ws, _: &NewClaudeTab, window, cx| ws.new_claude_tab(window, cx)),
+            )
             .on_action(cx.listener(|ws, _: &ClosePane, window, cx| {
                 if let Some(pane) = ws.focused_pane() {
                     ws.close_pane(pane, false, window, cx);

@@ -17,7 +17,7 @@ mod snippets;
 
 pub use hosts::{ForwardKind, Host, HostAuth, Hosts, PortForward, RouteError};
 pub use layout::{
-    DrawerLayout, Layout, PaneLayout, ShellLayout, TabLayout, WindowBounds, WindowLayout,
+    ClaudeLayout, DrawerLayout, Layout, PaneLayout, ShellLayout, TabLayout, WindowBounds, WindowLayout,
 };
 pub use snippets::{Snippet, Snippets};
 
@@ -50,6 +50,16 @@ pub struct Config {
     pub updates: UpdateSettings,
     pub security: SecuritySettings,
     pub ssh: SshSettings,
+    pub editor: EditorSettings,
+}
+
+/// The code editor that file links (`src/main.rs:42`) open in.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EditorSettings {
+    /// Command line with `{file}` and `{line}` placeholders, e.g. `code -g {file}:{line}`.
+    /// None = the first of VS Code, Cursor or Zed found on the machine.
+    pub command: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -153,6 +163,7 @@ impl Default for Config {
             updates: UpdateSettings::default(),
             security: SecuritySettings::default(),
             ssh: SshSettings::default(),
+            editor: EditorSettings::default(),
         }
     }
 }

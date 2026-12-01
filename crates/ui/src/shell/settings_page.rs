@@ -49,6 +49,7 @@ pub struct SettingsPage {
     font_size: Entity<InputState>,
     scrollback: Entity<InputState>,
     startup_dir: Entity<InputState>,
+    editor: Entity<InputState>,
     auto_lock: Entity<InputState>,
     /// Whether Windows Hello can be asked; None until the background check answers.
     presence: Option<bool>,
@@ -137,6 +138,11 @@ impl SettingsPage {
                         .unwrap_or_default(),
                 )
         });
+        let editor = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Auto: VS Code, Cursor or Zed")
+                .default_value(config.editor.command.clone().unwrap_or_default())
+        });
 
         let auto_lock = cx.new(|cx| {
             InputState::new(window, cx)
@@ -221,6 +227,16 @@ impl SettingsPage {
                     });
                 },
             ),
+            cx.subscribe_in(&editor, window, |_, input, event: &InputEvent, _, cx| {
+                // Saved on Enter or leaving the field, like the startup directory.
+                if !matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                    return;
+                }
+                let text = input.read(cx).value().trim().to_string();
+                settings::update_config(cx, |c| {
+                    c.editor.command = (!text.is_empty()).then_some(text);
+                });
+            }),
             cx.subscribe_in(&auto_lock, window, |_, input, event: &InputEvent, _, cx| {
                 if !matches!(event, InputEvent::Change) {
                     return;
@@ -245,6 +261,7 @@ impl SettingsPage {
             font_size,
             scrollback,
             startup_dir,
+            editor,
             auto_lock,
             presence: None,
             ssh_keys: cx.new(SshKeysSection::new),
@@ -450,6 +467,15 @@ impl SettingsPage {
                     div()
                         .w(px(280.))
                         .child(Input::new(&self.startup_dir))
+                        .into_any_element(),
+                ),
+                row(
+                    "Code editor",
+                    Some("File links open here at their line. {file} and {line} fill in; empty = auto. Saved on Enter."),
+                    p,
+                    div()
+                        .w(px(280.))
+                        .child(Input::new(&self.editor))
                         .into_any_element(),
                 ),
                 row(

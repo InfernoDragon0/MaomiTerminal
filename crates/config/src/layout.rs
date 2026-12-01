@@ -63,6 +63,9 @@ pub enum PaneLayout {
         /// None = the default shell from the config.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         shell: Option<ShellLayout>,
+        /// A Claude tab instead of a shell.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        claude: Option<ClaudeLayout>,
     },
     Split {
         /// True = children side by side; false = stacked.
@@ -77,6 +80,14 @@ pub struct ShellLayout {
     pub program: PathBuf,
     #[serde(default)]
     pub args: Vec<String>,
+}
+
+/// A Claude pane: the chat reopens by resuming its Claude session.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ClaudeLayout {
+    /// None = the chat never sent a message; it reopens empty.
+    pub session_id: Option<String>,
 }
 
 /// A pane's file drawer.
@@ -184,6 +195,7 @@ mod tests {
                 follow: false,
             }),
             shell: None,
+            claude: None,
         }
     }
 
@@ -219,6 +231,15 @@ mod tests {
                                     shell: Some(ShellLayout {
                                         program: "wsl.exe".into(),
                                         args: vec!["-d".into(), "Ubuntu".into()],
+                                    }),
+                                    claude: None,
+                                },
+                                PaneLayout::Pane {
+                                    cwd: Some("/d".into()),
+                                    drawer: None,
+                                    shell: None,
+                                    claude: Some(ClaudeLayout {
+                                        session_id: Some("abc".into()),
                                     }),
                                 },
                             ],

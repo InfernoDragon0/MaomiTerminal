@@ -3,6 +3,7 @@
 mod agent;
 mod board;
 mod card_drawer;
+mod chat;
 mod drawer;
 mod hosts;
 mod mockups;
@@ -42,6 +43,7 @@ pub mod actions {
         workspace,
         [
             NewTab,
+            NewClaudeTab,
             ClosePane,
             SplitRight,
             SplitDown,
@@ -98,6 +100,7 @@ pub(crate) fn init(cx: &mut App) {
     };
     cx.bind_keys([
         KeyBinding::new(&format!("{primary}-t"), NewTab, ctx),
+        KeyBinding::new(&format!("{primary}-a"), NewClaudeTab, ctx),
         KeyBinding::new(&format!("{primary}-w"), ClosePane, ctx),
         KeyBinding::new(&format!("{primary}-d"), SplitRight, ctx),
         KeyBinding::new(&format!("{primary}-e"), SplitDown, ctx),
