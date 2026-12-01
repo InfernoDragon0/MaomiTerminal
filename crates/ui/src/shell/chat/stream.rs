@@ -1575,6 +1575,9 @@ pub(super) fn image_paths(text: &str, cwd: &std::path::Path) -> Vec<PathBuf> {
             continue;
         }
         let full = cwd.join(&path);
+        if crate::editor::is_network_path(&full) {
+            continue;
+        }
         if !out.contains(&full) {
             out.push(full);
         }

@@ -10,6 +10,7 @@ pub mod state;
 pub mod timeline;
 pub mod tool_view;
 pub mod transcript;
+pub mod trust;
 pub mod usage;
 
 pub use host::{HostError, Sidecar, SidecarOptions, find_claude, find_node};

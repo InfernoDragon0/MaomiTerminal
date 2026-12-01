@@ -53,6 +53,10 @@ const MAX_PATH_IMAGE_BYTES: u64 = 20 * 1024 * 1024;
 /// The bytes of an image file a reply named, only from the chat's folder, Claude's folders
 /// (`~/.claude`, its temp folder) and Maomi's (`~/.maomi-workbench`).
 fn readable_image(path: &Path, cwd: &Path) -> Option<Vec<u8>> {
+    // Checked before any file call: canonicalize on a UNC path already contacts the server.
+    if crate::editor::is_network_path(path) {
+        return None;
+    }
     let real = path.canonicalize().ok()?;
     let home = std::env::home_dir();
     let roots = [
@@ -66,10 +70,17 @@ fn readable_image(path: &Path, cwd: &Path) -> Option<Vec<u8>> {
         .flatten()
         .filter_map(|r| r.canonicalize().ok())
         .any(|root| real.starts_with(root));
-    if !allowed || std::fs::metadata(&real).ok()?.len() > MAX_PATH_IMAGE_BYTES {
+    if !allowed {
         return None;
     }
-    std::fs::read(&real).ok()
+    // Capped while reading too, in case the file grows after a size check.
+    let mut bytes = Vec::new();
+    std::io::Read::read_to_end(
+        &mut std::io::Read::take(std::fs::File::open(&real).ok()?, MAX_PATH_IMAGE_BYTES + 1),
+        &mut bytes,
+    )
+    .ok()?;
+    (bytes.len() as u64 <= MAX_PATH_IMAGE_BYTES).then_some(bytes)
 }
 
 fn decode_image(media_type: &str, data: &str) -> Option<Arc<Image>> {

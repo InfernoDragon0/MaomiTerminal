@@ -50,6 +50,11 @@ pub enum ChatPanelEvent {
     OpenLink(String),
 }
 
+/// A board plan or card id (`p-…`, `m-…`): letters, digits and `-`.
+pub(super) fn is_board_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+}
+
 /// A link clicked in a reply: `maomi-ref:<plan>/<card or ->` opens a board item, anything
 /// else opens in the browser. Markdown link handlers cannot hold the chat, so they dispatch this.
 #[derive(Clone, PartialEq, gpui_kit::Action)]
@@ -69,6 +74,9 @@ enum Setup {
     Installing,
     /// The user said "Not now".
     Declined,
+    /// Neither Claude Code nor Maomi trusts the folder yet: the dock asks before its
+    /// `.claude` hooks and MCP servers can run.
+    Trust,
 }
 
 /// The header popups.
@@ -273,7 +281,10 @@ impl ChatPanel {
             Some(rest) => {
                 let (plan, card) = rest.split_once('/').unwrap_or((rest, "-"));
                 let card = (card != "-").then_some(card);
-                self.open_board(plan, card, cx);
+                // A reply can write its own maomi-ref links: ids only, so nothing extra lands in the deep link.
+                if is_board_id(plan) && card.is_none_or(is_board_id) {
+                    self.open_board(plan, card, cx);
+                }
             }
             None => match link.url.strip_prefix("maomi-file:") {
                 Some(rest) => {
@@ -325,6 +336,12 @@ impl ChatPanel {
 
     /// Starts (or restarts) the Claude process: checks Node and the SDK, then `chatStart`.
     fn start(&mut self, cx: &mut Context<Self>) {
+        if !maomi_chat::trust::is_trusted(&self.cwd, &settings::config(cx).claude.trusted_folders) {
+            self.setup = Setup::Trust;
+            self.session.phase = Phase::None;
+            cx.notify();
+            return;
+        }
         let sidecar = match host::sidecar(cx) {
             Ok(sidecar) => sidecar,
             Err(HostError::NoNode) => {
@@ -395,6 +412,18 @@ impl ChatPanel {
             }
         }));
         cx.notify();
+    }
+
+    /// The user trusted this tab's folder: remember it and start the chat.
+    fn trust_folder(&mut self, cx: &mut Context<Self>) {
+        let folder = self.cwd.clone();
+        settings::update_config(cx, |c| {
+            if !c.claude.trusted_folders.contains(&folder) {
+                c.claude.trusted_folders.push(folder);
+            }
+        });
+        self.setup = Setup::Ready;
+        self.start(cx);
     }
 
     fn fail(&mut self, message: String, cx: &mut Context<Self>) {

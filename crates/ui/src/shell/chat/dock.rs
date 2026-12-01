@@ -267,6 +267,29 @@ impl ChatPanel {
 
     /// The SDK install offer, docked like a prompt.
     pub(super) fn render_setup(&mut self, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.setup == Setup::Trust {
+            return Some(
+                callout("Trust", p.warn.to_hsla(), p)
+                    .child(title("Do you trust this folder?", p))
+                    .child(why(
+                        format!(
+                            "Claude loads {}'s .claude settings, which can run hooks and MCP servers on your computer. Trust only folders whose code you trust.",
+                            self.cwd.display()
+                        ),
+                        p,
+                    ))
+                    .child(
+                        buttons().child(
+                            Button::new("trust-folder")
+                                .small()
+                                .primary()
+                                .label("Trust folder")
+                                .on_click(cx.listener(|c, _, _, cx| c.trust_folder(cx))),
+                        ),
+                    )
+                    .into_any_element(),
+            );
+        }
         let installing = self.setup == Setup::Installing;
         let Setup::Sdk(wanted) = &self.setup else {
             if !installing {

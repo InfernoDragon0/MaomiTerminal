@@ -11,15 +11,60 @@ use crate::settings;
 /// Editors tried in order when Settings name none: (program, args before the target).
 const KNOWN: &[(&str, &[&str])] = &[("code", &["-g"]), ("cursor", &["-g"]), ("zed", &[])];
 
-/// Opens `path` (at `line` when given) in the code editor, or in the default app.
+/// Opens `path` (at `line` when given) in the code editor, or in the default app. Paths come
+/// from terminal output and Claude's replies, so network paths are refused and a file the
+/// default app would run (a script, a shortcut) is shown in its folder instead.
 pub fn open_file(path: &Path, line: Option<u32>, cx: &mut App) {
+    if is_network_path(path) {
+        tracing::warn!(path = %path.display(), "refused to open a network path");
+        return;
+    }
     let command = settings::config(cx).editor.command;
     if let Some(argv) = editor_argv(command.as_deref(), path, line, find_program)
         && spawn(&argv)
     {
         return;
     }
-    cx.open_with_system(path);
+    if runs_when_opened(path) {
+        cx.reveal_path(path);
+    } else {
+        cx.open_with_system(path);
+    }
+}
+
+/// A UNC or device path (`\\server\share`, `//server/share`, `\\?\…`). Touching one makes
+/// Windows connect to that server and offer the user's NTLM credentials.
+pub fn is_network_path(path: &Path) -> bool {
+    let text = path.as_os_str().to_string_lossy();
+    let mut chars = text.chars();
+    matches!((chars.next(), chars.next()), (Some('\\' | '/'), Some('\\' | '/')))
+}
+
+/// File types Windows runs (or follows) instead of showing when opened with the default app.
+const RUNNABLE: &[&str] = &[
+    "exe", "com", "bat", "cmd", "ps1", "psm1", "psd1", "vbs", "vbe", "js", "jse", "wsf", "wsh",
+    "hta", "msi", "msp", "mst", "scr", "pif", "lnk", "url", "cpl", "reg", "inf", "scf", "msc",
+    "application", "appref-ms", "jar", "py", "pyw", "sh", "chm", "library-ms", "search-ms",
+    "settingcontent-ms", "website", "gadget", "xll", "diagcab", "iqy", "ade", "adp", "appx",
+    "msix", "msixbundle", "appinstaller", "vhd", "vhdx", "iso", "img",
+];
+
+/// Whether opening `path` with the default app would run something: a [`RUNNABLE`] type, any
+/// type in `PATHEXT`, a file without an extension, or a folder.
+fn runs_when_opened(path: &Path) -> bool {
+    if path.is_dir() {
+        return false;
+    }
+    let Some(ext) = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()) else {
+        return true;
+    };
+    if RUNNABLE.contains(&ext.as_str()) {
+        return true;
+    }
+    std::env::var("PATHEXT")
+        .unwrap_or_default()
+        .split(';')
+        .any(|p| p.trim_start_matches('.').eq_ignore_ascii_case(&ext))
 }
 
 /// The editor command for `path`: the configured one with `{file}` / `{line}` filled in, or
@@ -129,6 +174,26 @@ mod tests {
 
     fn none(_: &str) -> Option<PathBuf> {
         None
+    }
+
+    #[test]
+    fn network_paths_are_spotted() {
+        for p in [r"\\server\share\a.png", "//server/share/a.png", r"\\?\UNC\s\x", r"\\.\pipe\x", r"/\s\x"] {
+            assert!(is_network_path(Path::new(p)), "{p}");
+        }
+        for p in [r"C:\p\a.rs", "/p/a.rs", "src/a.rs", r"\p\a.rs"] {
+            assert!(!is_network_path(Path::new(p)), "{p}");
+        }
+    }
+
+    #[test]
+    fn runnable_types_are_not_opened() {
+        for p in ["/p/x.bat", "/p/x.LNK", "/p/x.ps1", "/p/x.url", "/p/Makefile"] {
+            assert!(runs_when_opened(Path::new(p)), "{p}");
+        }
+        for p in ["/p/a.rs", "/p/notes.md", "/p/shot.png"] {
+            assert!(!runs_when_opened(Path::new(p)), "{p}");
+        }
     }
 
     #[test]

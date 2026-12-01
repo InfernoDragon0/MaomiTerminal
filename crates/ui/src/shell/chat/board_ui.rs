@@ -34,6 +34,10 @@ impl ChatPanel {
         let Some(board) = self.board.clone() else {
             return;
         };
+        // The id comes from a transcript and names a file in the board folder.
+        if !super::is_board_id(&plan_id) {
+            return;
+        }
         let path = board.board_dir.join(format!("{plan_id}.json"));
         let lookup_path = path.clone();
         let lookup_text = question.clone();

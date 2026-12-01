@@ -71,6 +71,9 @@ pub struct ClaudeSettings {
     pub effort: Option<String>,
     /// Permission mode new chats start in: default, acceptEdits, plan or auto.
     pub mode: String,
+    /// Folders the user trusted from a Claude tab (their `.claude` hooks and MCP servers may
+    /// run). Folders Claude Code already trusts are read from its own config.
+    pub trusted_folders: Vec<PathBuf>,
 }
 
 impl Default for ClaudeSettings {
@@ -82,6 +85,7 @@ impl Default for ClaudeSettings {
             model: None,
             effort: None,
             mode: "default".into(),
+            trusted_folders: Vec::new(),
         }
     }
 }
