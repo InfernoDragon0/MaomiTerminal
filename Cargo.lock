@@ -4801,9 +4801,11 @@ version = "0.4.0"
 dependencies = [
  "anyhow",
  "async-channel",
+ "base64 0.22.1",
  "bstr",
  "gpui-kit",
  "image",
+ "maomi-chat",
  "maomi-config",
  "maomi-git",
  "maomi-ssh",

@@ -122,6 +122,12 @@ pub fn board_mockup_id(name: &str, input: &str) -> Option<String> {
     ok.then(|| id.to_owned())
 }
 
+/// Calls shown on their own row, never folded into a tool group or "Worked": a mockup the
+/// call saved or showed, and a handoff (`end_session`, drawn as the Daydream card).
+fn stands_alone(name: &str, input: &str) -> bool {
+    board_mockup_id(name, input).is_some() || crate::board::handoff_call(name, input).is_some()
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TurnItem {
     Thinking { entry: usize, secs: u64 },
@@ -349,9 +355,9 @@ pub fn build(entries: &[Entry], local: &[LocalMessage], gaps: bool, now: u64) ->
             Kind::Tool(tool) if tool.subagent.is_some() => items.push(TurnItem::Subagent { entry: i }),
             Kind::Tool(tool) if !tool.questions.is_empty() => items.push(TurnItem::Question { entry: i }),
             Kind::Tool(tool) => {
-                let mockup = board_mockup_id(&tool.name, &tool.input).is_some();
+                let mockup = stands_alone(&tool.name, &tool.input);
                 let last_plain = |idx: usize| {
-                    tool_of(&entries[idx]).is_some_and(|t| board_mockup_id(&t.name, &t.input).is_none())
+                    tool_of(&entries[idx]).is_some_and(|t| !stands_alone(&t.name, &t.input))
                 };
                 match items.last_mut() {
                     _ if mockup => items.push(TurnItem::Tool { entry: i }),
@@ -423,7 +429,7 @@ fn is_work(entries: &[Entry], it: &TurnItem) -> bool {
             matches!(entries[*entry].kind, Kind::Thinking { empty: true, .. })
         }
         TurnItem::Tool { entry } => tool_of(&entries[*entry])
-            .is_some_and(|t| board_mockup_id(&t.name, &t.input).is_none()),
+            .is_some_and(|t| !stands_alone(&t.name, &t.input)),
         TurnItem::Tools { .. } => true,
         TurnItem::Notice { entry } => match &entries[*entry].kind {
             Kind::Notice {
@@ -687,6 +693,36 @@ mod tests {
         assert!(label.starts_with("12 min later"));
         assert_eq!(work_summary(3, 6, 1), "3 thoughts · 6 tools · 1 hook note");
         assert_eq!(format_bytes(219_136), "214 KB");
+    }
+
+    #[test]
+    fn handoff_calls_stay_out_of_tool_groups() {
+        let mut handoff = tool("k3", "t3", 4, ToolStatus::Ok);
+        if let Kind::Tool(t) = &mut handoff.kind {
+            t.name = "mcp__maomi-board__end_session".into();
+            t.input = r#"{"plan":"p-1","done":["[added] x"]}"#.into();
+        }
+        let entries = vec![
+            user("u", 1, "go"),
+            tool("k1", "t1", 2, ToolStatus::Ok),
+            tool("k2", "t2", 3, ToolStatus::Ok),
+            handoff,
+            tool("k4", "t4", 5, ToolStatus::Ok),
+        ];
+        let rows = build(&entries, &[], false, 10);
+        let Some(Row::Turn { items, .. }) = rows.last() else {
+            panic!("no turn");
+        };
+        assert_eq!(
+            items,
+            &vec![
+                TurnItem::Tools { entries: vec![1, 2] },
+                TurnItem::Tool { entry: 3 },
+                TurnItem::Tool { entry: 4 },
+            ]
+        );
+        let blocks = turn_blocks(&entries, items);
+        assert!(blocks.contains(&TurnBlock::Item(TurnItem::Tool { entry: 3 })));
     }
 
     #[test]

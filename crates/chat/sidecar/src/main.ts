@@ -126,6 +126,8 @@ async function handle(name: string, args: unknown[]): Promise<unknown> {
       return host.close(args[0] as string);
     case "chatModels":
       return host.models(args[0] as string);
+    case "chatUsage":
+      return host.usage(args[0] as string);
     case "chatCommands":
       return host.commands(args[0] as string);
     case "chatConfigure":

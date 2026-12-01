@@ -51,6 +51,39 @@ pub struct Config {
     pub security: SecuritySettings,
     pub ssh: SshSettings,
     pub editor: EditorSettings,
+    pub claude: ClaudeSettings,
+}
+
+/// Claude tabs (the Agent SDK chat).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ClaudeSettings {
+    /// Node.js the chat sidecar runs on; None = `node` on PATH.
+    pub node: Option<PathBuf>,
+    /// The `claude` executable; None = found on PATH or in the usual install folders.
+    pub claude: Option<PathBuf>,
+    /// A chat idle this long closes its Claude session (it resumes on the next message);
+    /// 0 = never. Clamped to 0-1440.
+    pub idle_close_minutes: u32,
+    /// Model id new chats start with; None = Claude Code's default.
+    pub model: Option<String>,
+    /// Effort new chats start with (low, medium, high, xhigh, max); None = the model's default.
+    pub effort: Option<String>,
+    /// Permission mode new chats start in: default, acceptEdits, plan or auto.
+    pub mode: String,
+}
+
+impl Default for ClaudeSettings {
+    fn default() -> Self {
+        Self {
+            node: None,
+            claude: None,
+            idle_close_minutes: 30,
+            model: None,
+            effort: None,
+            mode: "default".into(),
+        }
+    }
 }
 
 /// The code editor that file links (`src/main.rs:42`) open in.
@@ -164,6 +197,7 @@ impl Default for Config {
             security: SecuritySettings::default(),
             ssh: SshSettings::default(),
             editor: EditorSettings::default(),
+            claude: ClaudeSettings::default(),
         }
     }
 }
@@ -252,6 +286,18 @@ impl Config {
             t.font_family = defaults.font_family;
         }
         self.security.auto_lock_minutes = self.security.auto_lock_minutes.min(1440);
+        let c = &mut self.claude;
+        c.idle_close_minutes = c.idle_close_minutes.min(1440);
+        for path in [&mut c.node, &mut c.claude] {
+            if path.as_ref().is_some_and(|p| p.as_os_str().is_empty()) {
+                *path = None;
+            }
+        }
+        for text in [&mut c.model, &mut c.effort] {
+            if text.as_ref().is_some_and(|t| t.trim().is_empty()) {
+                *text = None;
+            }
+        }
         if self
             .shell
             .startup_dir
@@ -312,6 +358,11 @@ pub fn agent_status_dir() -> Result<PathBuf, ConfigError> {
 /// Mockup previews are written here before the browser opens them.
 pub fn mockup_preview_dir() -> Result<PathBuf, ConfigError> {
     Ok(strategy()?.cache_dir().join("mockup-preview"))
+}
+
+/// The chat sidecar script and its Agent SDK install (`<dir>/sdk`) live here.
+pub fn chat_data_dir() -> Result<PathBuf, ConfigError> {
+    Ok(strategy()?.data_dir().join("chat"))
 }
 
 /// Panics are written here: release builds have no console to print them to.

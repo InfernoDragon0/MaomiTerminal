@@ -115,6 +115,7 @@ impl Standalone {
                     // do not apply.
                     PaneEvent::Reattach
                     | PaneEvent::OpenDeepLink(_)
+                    | PaneEvent::OpenTerminal(_)
                     | PaneEvent::Closed
                     | PaneEvent::SplitRight
                     | PaneEvent::SplitDown

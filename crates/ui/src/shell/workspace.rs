@@ -412,7 +412,7 @@ impl Workspace {
 
     /// Subscribes the workspace to a new pane's events and focus.
     fn watch_pane(&mut self, pane: &Entity<Pane>, window: &mut Window, cx: &mut Context<Self>) {
-        let events = cx.subscribe_in(&pane, window, |ws, pane, event: &PaneEvent, window, cx| {
+        let events = cx.subscribe_in(pane, window, |ws, pane, event: &PaneEvent, window, cx| {
             ws.on_pane_event(pane.clone(), event, window, cx)
         });
         let weak = pane.downgrade();
@@ -1104,6 +1104,9 @@ impl Workspace {
             PaneEvent::ExitedCleanly => self.close_pane(pane, true, window, cx),
             PaneEvent::OpenDeepLink(url) => self.open_deep_link(url, window, cx),
             PaneEvent::ShowFiles { toggle } => self.show_files(&pane, *toggle, window, cx),
+            PaneEvent::OpenTerminal(dir) => {
+                self.new_tab_in(Some(dir.clone()), NewPane::Shell(None), window, cx)
+            }
         }
     }
 

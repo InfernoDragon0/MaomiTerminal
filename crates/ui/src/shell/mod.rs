@@ -12,6 +12,7 @@ mod process;
 mod repo_dock;
 mod repo_page;
 mod repo_toolbar;
+mod settings_chat;
 mod settings_page;
 mod snippets;
 mod ssh;

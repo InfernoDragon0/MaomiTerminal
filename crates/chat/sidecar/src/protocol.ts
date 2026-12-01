@@ -26,6 +26,7 @@ const ARITY: Record<string, [number, number]> = {
   chatClose: [1, 1],
   chatAnswerPrompt: [3, 3],
   chatModels: [1, 1],
+  chatUsage: [1, 1],
   chatConfigure: [2, 2],
   chatCommands: [1, 1],
   sdkStatus: [0, 0],
@@ -68,6 +69,7 @@ export function validateHostActionCall(call: { name: unknown; args: unknown }): 
         return { ok: true, call: { name, args: [check(parseChatId(a[0])), check(parseChatConfig(a[1]))] } };
       case "chatCommands":
       case "chatModels":
+      case "chatUsage":
       case "chatInterrupt":
       case "chatClose":
       case "chatMcpStatus":

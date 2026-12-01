@@ -42,6 +42,7 @@ Error codes:
 | `chatInterrupt` / `chatClose` | `[chatId]` | `null` |
 | `chatModels` | `[chatId]` | `ChatModelInfo[]` |
 | `chatCommands` | `[chatId]` | `ChatCommand[]` |
+| `chatUsage` | `[chatId]` | `null`. A `usage` event follows when the SDK answered (context fill, plan windows). |
 | `chatConfigure` | `[chatId, ChatConfig]` | `null`. A `config` event confirms the change. |
 | `chatAnswerPrompt` | `[chatId, promptId, ChatPromptAnswer]` | `null` |
 | `chatMcpStatus` | `[chatId]` | `ChatMcpServer[]` |

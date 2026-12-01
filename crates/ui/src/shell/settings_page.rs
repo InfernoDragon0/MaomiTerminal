@@ -20,6 +20,7 @@ use gpui_kit::{
 };
 use maomi_term::{CursorShape, Shell, available_shells, default_shell};
 
+use super::settings_chat::ClaudeSection;
 use super::ssh_keys::SshKeysSection;
 use crate::settings::{self, CURSOR_STYLES, SYSTEM_MODE};
 use crate::updates::{self, UpdateState};
@@ -28,9 +29,10 @@ use crate::{Mode, Palette, Skin, TERMINAL_FAMILY, Theme, set_theme};
 
 type LabelSelect = SelectState<SearchableVec<SharedString>>;
 
-const SECTIONS: [&str; 6] = [
+const SECTIONS: [&str; 7] = [
     "Appearance",
     "Shell",
+    "Claude",
     "Security",
     "SSH keys",
     "Updates",
@@ -55,6 +57,8 @@ pub struct SettingsPage {
     presence: Option<bool>,
     /// SSH keys and Known hosts.
     ssh_keys: Entity<SshKeysSection>,
+    /// Claude Agent SDK, paths and defaults.
+    claude: Entity<ClaudeSection>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -265,6 +269,7 @@ impl SettingsPage {
             auto_lock,
             presence: None,
             ssh_keys: cx.new(SshKeysSection::new),
+            claude: cx.new(|cx| ClaudeSection::new(window, cx)),
             _subscriptions: subscriptions,
         }
     }
@@ -471,7 +476,9 @@ impl SettingsPage {
                 ),
                 row(
                     "Code editor",
-                    Some("File links open here at their line. {file} and {line} fill in; empty = auto. Saved on Enter."),
+                    Some(
+                        "File links open here at their line. {file} and {line} fill in; empty = auto. Saved on Enter.",
+                    ),
                     p,
                     div()
                         .w(px(280.))
@@ -747,6 +754,7 @@ impl Render for SettingsPage {
                             heading,
                             appearance,
                             shell,
+                            self.claude.clone().into_any_element(),
                             security,
                             self.ssh_keys.clone().into_any_element(),
                             updates,
@@ -873,18 +881,18 @@ fn format_number(value: f32) -> String {
     }
 }
 
-struct SegItem {
-    id: SharedString,
-    label: SharedString,
-    on: bool,
-    enabled: bool,
-    on_click: ClickHandler,
+pub(super) struct SegItem {
+    pub(super) id: SharedString,
+    pub(super) label: SharedString,
+    pub(super) on: bool,
+    pub(super) enabled: bool,
+    pub(super) on_click: ClickHandler,
 }
 
-type ClickHandler = Box<dyn Fn(&mut Window, &mut App)>;
+pub(super) type ClickHandler = Box<dyn Fn(&mut Window, &mut App)>;
 
 /// A row of toggle buttons, styled like the title bar's skin switcher.
-fn segmented(items: impl IntoIterator<Item = SegItem>, p: &Palette) -> AnyElement {
+pub(super) fn segmented(items: impl IntoIterator<Item = SegItem>, p: &Palette) -> AnyElement {
     let emph = p.fg_emph.to_hsla();
     div()
         .flex()

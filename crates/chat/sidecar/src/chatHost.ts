@@ -429,6 +429,15 @@ export class ChatHost {
     this.setState(chat, "working");
   }
 
+  /**
+   * Reads the usage now (context fill, plan windows) and pushes it as a `usage` event, so a chat that just opened or
+   * resumed shows its strip before its first turn ends.
+   */
+  async usage(chatId: string): Promise<null> {
+    await this.refreshUsage(this.live(chatId));
+    return null;
+  }
+
   /** The models the account offers, with their effort levels (asked once per chat). */
   async models(chatId: string): Promise<ChatModelInfo[]> {
     const chat = this.live(chatId);

@@ -725,6 +725,14 @@ var ChatHost = class {
     });
     this.setState(chat, "working");
   }
+  /**
+   * Reads the usage now (context fill, plan windows) and pushes it as a `usage` event, so a chat that just opened or
+   * resumed shows its strip before its first turn ends.
+   */
+  async usage(chatId) {
+    await this.refreshUsage(this.live(chatId));
+    return null;
+  }
   /** The models the account offers, with their effort levels (asked once per chat). */
   async models(chatId) {
     const chat = this.live(chatId);
@@ -1123,6 +1131,7 @@ var ARITY = {
   chatClose: [1, 1],
   chatAnswerPrompt: [3, 3],
   chatModels: [1, 1],
+  chatUsage: [1, 1],
   chatConfigure: [2, 2],
   chatCommands: [1, 1],
   sdkStatus: [0, 0],
@@ -1155,6 +1164,7 @@ function validateHostActionCall(call) {
         return { ok: true, call: { name, args: [check(parseChatId(a[0])), check(parseChatConfig(a[1]))] } };
       case "chatCommands":
       case "chatModels":
+      case "chatUsage":
       case "chatInterrupt":
       case "chatClose":
       case "chatMcpStatus":
@@ -1281,6 +1291,8 @@ async function handle(name, args) {
       return host.close(args[0]);
     case "chatModels":
       return host.models(args[0]);
+    case "chatUsage":
+      return host.usage(args[0]);
     case "chatCommands":
       return host.commands(args[0]);
     case "chatConfigure":

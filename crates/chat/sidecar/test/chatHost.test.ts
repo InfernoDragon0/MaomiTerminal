@@ -631,6 +631,17 @@ describe("background tasks", () => {
     ).toEqual([{ kind: "tasks", tasks: [] }]);
   });
 
+  it("reads the usage on request, before any turn", async () => {
+    const { host, queries, posts } = setup();
+    const { chatId } = await host.start({ cwd: CWD });
+    const q = queries[0]! as FakeQuery & Record<string, unknown>;
+    q.getContextUsage = async () => ({ totalTokens: 31_000, maxTokens: 100_000, percentage: 31 });
+    expect(await host.usage(chatId)).toBeNull();
+    const usage = posts.find((m) => m.event.kind === "usage");
+    expect(usage?.event).toMatchObject({ kind: "usage", context: { tokens: 31_000, maxTokens: 100_000 } });
+    expect(validateHostActionCall({ name: "chatUsage", args: [chatId] } as never).ok).toBe(true);
+  });
+
   it("stops a task and backgrounds a call only while working", async () => {
     const { host, queries } = setup();
     const { chatId } = await host.start({ cwd: CWD });

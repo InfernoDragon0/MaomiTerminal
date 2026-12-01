@@ -9,6 +9,7 @@ mod color;
 mod component;
 mod editor;
 mod fonts;
+mod image_preview;
 mod palette;
 mod repo;
 pub mod settings;

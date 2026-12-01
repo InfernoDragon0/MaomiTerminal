@@ -19,7 +19,7 @@ use maomi_term::{PromptState, PtySession, SessionOptions, Shell, ShellKind};
 
 use super::actions::ToggleDrawer;
 use super::agent::{self, AgentState, AgentStatus, StatusRead};
-use super::chat::{ChatPanel, ChatPanelEvent};
+use super::chat::{ChatPanel, ChatPanelEvent, Menu};
 use super::drawer::{self, DragPreview, DraggedPath, DrawerEvent, FileDrawer};
 use super::standalone::outlined;
 use super::tree::DropZone;
@@ -57,6 +57,8 @@ pub enum PaneEvent {
     ShowFiles {
         toggle: bool,
     },
+    /// A Claude pane asks for a terminal tab in this folder (to log in to Claude Code).
+    OpenTerminal(PathBuf),
 }
 
 /// What a pane shows below its header.
@@ -308,12 +310,17 @@ impl Pane {
                 },
             ),
             Body::Chat(chat) => {
-                cx.subscribe_in(chat, window, |_, _, event: &ChatPanelEvent, _, cx| {
+                cx.subscribe_in(chat, window, |_, chat, event: &ChatPanelEvent, _, cx| {
                     match event {
                         ChatPanelEvent::Changed => {
                             cx.emit(PaneEvent::Changed);
                             cx.notify();
                         }
+                        ChatPanelEvent::OpenTerminal => {
+                            let dir = chat.read(cx).cwd().to_owned();
+                            cx.emit(PaneEvent::OpenTerminal(dir));
+                        }
+                        ChatPanelEvent::OpenLink(url) => cx.emit(PaneEvent::OpenDeepLink(url.clone())),
                     }
                 })
             }
@@ -848,6 +855,44 @@ impl Render for Pane {
                 )
             })
             .child(div().flex_1().min_w_0())
+            // A Claude pane's header also opens the chat's "Used" loadout and its chats menu.
+            .when_some(self.chat().cloned(), |d, chat| {
+                let used = chat.read(cx).used_count();
+                let hover = p.surface_3.to_hsla();
+                let emph = p.fg_emph.to_hsla();
+                let used_chat = chat.clone();
+                d.child(
+                    div()
+                        .id("chat-used")
+                        .flex()
+                        .items_center()
+                        .gap(px(3.))
+                        .h(px(20.))
+                        .px(px(6.))
+                        .rounded(px(5.))
+                        .text_color(p.muted.to_hsla())
+                        .hover(move |s| s.bg(hover).text_color(emph))
+                        .tooltip(|window, cx| {
+                            gpui_kit::component::tooltip::Tooltip::new(
+                                "Used this chat: tools, instructions, skills, MCP, board",
+                            )
+                            .build(window, cx)
+                        })
+                        .child(Icon::new(IconName::LayoutDashboard).size(px(13.)))
+                        .when(used > 0, |d| {
+                            d.child(div().text_size(px(11.)).child(used.to_string()))
+                        })
+                        .on_click(move |_, _, cx| {
+                            used_chat.update(cx, |c, cx| c.toggle_menu(Menu::Used, cx));
+                        }),
+                )
+                .child(
+                    header_button("chat-chats", IconName::Menu, "Chats: new, switch, resume", p)
+                        .on_click(move |_, _, cx| {
+                            chat.update(cx, |c, cx| c.toggle_menu(Menu::Chats, cx));
+                        }),
+                )
+            })
             // A detached window holds one pane, so splitting and detaching do not apply.
             .when(!self.is_detached(), |d| {
                 d.child(
