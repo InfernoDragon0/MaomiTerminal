@@ -102,9 +102,13 @@ pub fn rate_limit_window(
         percent: utilization
             .filter(|u| u.is_finite())
             .map(|u| (u * 100.0).max(0.0)),
-        resets_at: resets_at
-            .filter(|r| *r > 0.0)
-            .map(|r| if r < 1e12 { (r * 1000.0) as u64 } else { r as u64 }),
+        resets_at: resets_at.filter(|r| *r > 0.0).map(|r| {
+            if r < 1e12 {
+                (r * 1000.0) as u64
+            } else {
+                r as u64
+            }
+        }),
     })
 }
 
@@ -213,7 +217,8 @@ pub fn cache_timer(
             format!("{label} left")
         },
         title: if expired {
-            "Prompt cache expired: the next message re-reads the whole context at full price.".into()
+            "Prompt cache expired: the next message re-reads the whole context at full price."
+                .into()
         } else if working {
             format!(
                 "Prompt cache refreshes with each call while Claude works ({}-minute lifetime).",

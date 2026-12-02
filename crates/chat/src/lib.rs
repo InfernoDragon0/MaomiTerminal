@@ -3,8 +3,8 @@
 
 pub mod board;
 pub mod format;
-pub mod loadout;
 pub mod host;
+pub mod loadout;
 pub mod protocol;
 pub mod state;
 pub mod timeline;

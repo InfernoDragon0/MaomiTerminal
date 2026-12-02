@@ -836,9 +836,9 @@ impl FileDrawer {
                     .child(
                         toggle_button("drawer-reveal", false, false, p)
                             .tooltip(|window, cx| Tooltip::new(REVEAL_LABEL).build(window, cx))
-                            .on_click(cx.listener(|drawer, _, _, cx| {
-                                cx.open_with_system(&drawer.dir)
-                            }))
+                            .on_click(
+                                cx.listener(|drawer, _, _, cx| cx.open_with_system(&drawer.dir)),
+                            )
                             .child(
                                 Icon::new(gpui_kit::assets::IconName::ExternalLink).size(px(14.)),
                             ),

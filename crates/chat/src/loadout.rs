@@ -121,12 +121,19 @@ impl Builder {
         let s = |v: Option<&Value>| v.and_then(Value::as_str).unwrap_or("").to_owned();
         match a.get("type").and_then(Value::as_str) {
             Some("instructions") => {
-                for f in a.get("files").and_then(Value::as_array).into_iter().flatten() {
+                for f in a
+                    .get("files")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                {
                     let path = s(f.get("path"));
                     if path.is_empty() {
                         continue;
                     }
-                    let kind = Some(s(f.get("type"))).filter(|k| !k.is_empty()).unwrap_or_else(|| "Other".into());
+                    let kind = Some(s(f.get("type")))
+                        .filter(|k| !k.is_empty())
+                        .unwrap_or_else(|| "Other".into());
                     self.instructions
                         .insert(path_key(&path), (path, kind, s(f.get("content"))));
                 }
@@ -134,7 +141,9 @@ impl Builder {
             Some("skill_listing") => {
                 for line in s(a.get("content")).lines() {
                     // `- name: description`; plugin names hold a colon (`figma:figma-use`).
-                    let Some(rest) = line.strip_prefix("- ") else { continue };
+                    let Some(rest) = line.strip_prefix("- ") else {
+                        continue;
+                    };
                     if let Some(i) = rest.find(": ") {
                         let name = rest[..i].trim();
                         if !name.is_empty() && !name.contains(' ') {
@@ -144,7 +153,12 @@ impl Builder {
                 }
             }
             Some("deferred_tools_delta") => {
-                for n in a.get("addedNames").and_then(Value::as_array).into_iter().flatten() {
+                for n in a
+                    .get("addedNames")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                {
                     if let Some((server, _)) = n.as_str().and_then(mcp_parts) {
                         self.mcp.entry(server.to_owned()).or_insert(0);
                     }
@@ -158,7 +172,9 @@ impl Builder {
         let mut rest = t;
         while let Some(i) = rest.find("<command-name>") {
             rest = &rest[i + "<command-name>".len()..];
-            let Some(end) = rest.find("</command-name>") else { break };
+            let Some(end) = rest.find("</command-name>") else {
+                break;
+            };
             let name = rest[..end].trim().trim_start_matches('/');
             if !name.is_empty() && !name.contains(char::is_whitespace) {
                 self.commands.push(name.to_owned());
@@ -168,7 +184,11 @@ impl Builder {
 
     fn tool_use(&mut self, b: &Obj) {
         let id = b.get("id").and_then(Value::as_str).unwrap_or("").to_owned();
-        let name = b.get("name").and_then(Value::as_str).unwrap_or("").to_owned();
+        let name = b
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned();
         if name.is_empty() || (!id.is_empty() && !self.seen.insert(id.clone())) {
             return;
         }
@@ -313,10 +333,19 @@ fn md_links(text: &str) -> Vec<String> {
 }
 
 fn effect_of(name: &str, input: &Obj, mcp: Option<(&str, &str)>) -> Option<Effect> {
-    let s = |k: &str| input.get(k).and_then(Value::as_str).unwrap_or("").to_owned();
+    let s = |k: &str| {
+        input
+            .get(k)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned()
+    };
     if name == "Read" {
         let p = s("file_path");
-        return p.to_ascii_lowercase().ends_with(".md").then_some(Effect::Read(p));
+        return p
+            .to_ascii_lowercase()
+            .ends_with(".md")
+            .then_some(Effect::Read(p));
     }
     if name == "Skill" {
         let skill = s("skill");
@@ -336,8 +365,16 @@ fn effect_of(name: &str, input: &Obj, mcp: Option<(&str, &str)>) -> Option<Effec
         "open_plan" => (!plan.is_empty()).then_some(Effect::Plan(plan)),
         "board" => {
             let args = input.get("args");
-            let a = |k: &str| args.and_then(|a| a.get(k)).and_then(Value::as_str).unwrap_or("");
-            let plan = if a("plan").is_empty() { plan.as_str() } else { a("plan") };
+            let a = |k: &str| {
+                args.and_then(|a| a.get(k))
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+            };
+            let plan = if a("plan").is_empty() {
+                plan.as_str()
+            } else {
+                a("plan")
+            };
             card(&s("op"), plan, a("milestone")).map(|c| Effect::Cards(vec![c]))
         }
         "batch" => {
@@ -421,7 +458,13 @@ pub struct Section {
 /// Claude Code's form of a server name in tool names (`claude.ai Figma` → `claude_ai_Figma`).
 pub fn mcp_tool_key(name: &str) -> String {
     name.chars()
-        .map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
         .collect()
 }
 
@@ -430,17 +473,25 @@ fn plural(n: usize, one: &str) -> String {
 }
 
 fn base_name(p: &str) -> String {
-    p.rsplit(['/', '\\']).find(|s| !s.is_empty()).unwrap_or(p).to_owned()
+    p.rsplit(['/', '\\'])
+        .find(|s| !s.is_empty())
+        .unwrap_or(p)
+        .to_owned()
 }
 
 fn parent_name(p: &str) -> String {
     let parts: Vec<&str> = p.split(['/', '\\']).filter(|s| !s.is_empty()).collect();
-    parts.len().checked_sub(2).map(|i| parts[i].to_owned()).unwrap_or_default()
+    parts
+        .len()
+        .checked_sub(2)
+        .map(|i| parts[i].to_owned())
+        .unwrap_or_default()
 }
 
 fn is_memory(p: &str) -> bool {
     let k = path_key(p);
-    k.rsplit_once('/').is_some_and(|(dir, _)| dir.ends_with("/memory"))
+    k.rsplit_once('/')
+        .is_some_and(|(dir, _)| dir.ends_with("/memory"))
 }
 
 /// The dropdown's sections; `titles` names board cards and plans by id when the board knows
@@ -467,7 +518,11 @@ pub fn sections(
         id: "tools",
         label: "Tools",
         count: calls,
-        summary: format!("{} · {}", plural(l.tools.len(), "tool"), plural(calls as usize, "call")),
+        summary: format!(
+            "{} · {}",
+            plural(l.tools.len(), "tool"),
+            plural(calls as usize, "call")
+        ),
         groups: vec![Group {
             label: None,
             flagged: false,
@@ -620,7 +675,11 @@ pub fn sections(
             });
         }
     }
-    let connected = live.unwrap_or_default().iter().filter(|s| s.status == "connected").count();
+    let connected = live
+        .unwrap_or_default()
+        .iter()
+        .filter(|s| s.status == "connected")
+        .count();
     let mcp = Section {
         id: "mcp",
         label: "MCP",
@@ -722,13 +781,24 @@ mod tests {
         let lines = lines();
         let l = from_lines(lines.iter().map(String::as_str));
         assert_eq!(l.tools[0], ("Skill".into(), 2));
-        assert_eq!(l.tools.iter().map(|t| t.1).sum::<u32>(), 5, "duplicate block ids count once");
+        assert_eq!(
+            l.tools.iter().map(|t| t.1).sum::<u32>(),
+            5,
+            "duplicate block ids count once"
+        );
         assert_eq!(l.reads.len(), 1);
         assert_eq!(l.memories_unread.len(), 1);
         assert!(l.memories_unread[0].ends_with("b.md"));
         assert_eq!(l.skills, vec![("maomi-board".into(), 1)]);
-        assert_eq!(l.skills_unused, vec!["figma:figma-use".to_owned(), "simplify".to_owned()]);
-        assert!(l.mcp_servers.iter().any(|(s, n)| s == "claude_ai_Figma" && *n == 0));
+        assert_eq!(
+            l.skills_unused,
+            vec!["figma:figma-use".to_owned(), "simplify".to_owned()]
+        );
+        assert!(
+            l.mcp_servers
+                .iter()
+                .any(|(s, n)| s == "claude_ai_Figma" && *n == 0)
+        );
         assert_eq!(l.cards.len(), 2);
         assert!(l.cards.iter().any(|c| c.card == "m-2" && c.completed));
     }
@@ -744,9 +814,15 @@ mod tests {
             error: None,
             scope: None,
         }];
-        let s = sections(&l, Some(&live), |id| (id == "m-1").then(|| "SDK host".into()));
+        let s = sections(&l, Some(&live), |id| {
+            (id == "m-1").then(|| "SDK host".into())
+        });
         let mcp = s.iter().find(|s| s.id == "mcp").unwrap();
-        let figma = mcp.groups[0].rows.iter().find(|r| r.name == "claude.ai Figma").unwrap();
+        let figma = mcp.groups[0]
+            .rows
+            .iter()
+            .find(|r| r.name == "claude.ai Figma")
+            .unwrap();
         assert_eq!(figma.meta, "needs-auth");
         let board = s.iter().find(|s| s.id == "board").unwrap();
         assert_eq!(board.groups[0].rows[0].name, "SDK host");

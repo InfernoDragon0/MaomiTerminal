@@ -28,16 +28,23 @@ fn trusted_by(cwd: &Path, claude: Option<&Value>, maomi_trusted: &[PathBuf]) -> 
     let covers = |folder: &str| {
         let folder = folder.trim_end_matches('/');
         !folder.is_empty()
-            && (wanted == folder || wanted.strip_prefix(folder).is_some_and(|rest| rest.starts_with('/')))
+            && (wanted == folder
+                || wanted
+                    .strip_prefix(folder)
+                    .is_some_and(|rest| rest.starts_with('/')))
     };
     if maomi_trusted.iter().any(|p| covers(&key(p))) {
         return true;
     }
-    let Some(projects) = claude.and_then(|c| c.get("projects")).and_then(Value::as_object) else {
+    let Some(projects) = claude
+        .and_then(|c| c.get("projects"))
+        .and_then(Value::as_object)
+    else {
         return false;
     };
     projects.iter().any(|(folder, entry)| {
-        entry.get("hasTrustDialogAccepted").and_then(Value::as_bool) == Some(true) && covers(&key(Path::new(folder)))
+        entry.get("hasTrustDialogAccepted").and_then(Value::as_bool) == Some(true)
+            && covers(&key(Path::new(folder)))
     })
 }
 
@@ -45,7 +52,11 @@ fn trusted_by(cwd: &Path, claude: Option<&Value>, maomi_trusted: &[PathBuf]) -> 
 fn key(path: &Path) -> String {
     let text = path.to_string_lossy().replace('\\', "/");
     let text = text.trim_end_matches('/').to_owned();
-    if cfg!(windows) { text.to_lowercase() } else { text }
+    if cfg!(windows) {
+        text.to_lowercase()
+    } else {
+        text
+    }
 }
 
 #[cfg(test)]
@@ -75,7 +86,11 @@ mod tests {
     #[test]
     fn windows_paths_match_claude_keys() {
         let c = claude();
-        assert!(trusted_by(Path::new(r"F:\Work\Trusted\sub\"), Some(&c), &[]));
+        assert!(trusted_by(
+            Path::new(r"F:\Work\Trusted\sub\"),
+            Some(&c),
+            &[]
+        ));
     }
 
     #[test]
@@ -84,6 +99,10 @@ mod tests {
         assert!(trusted_by(Path::new("/home/me/repo/crate"), None, &list));
         assert!(!trusted_by(Path::new("/home/me/repo2"), None, &list));
         // A bare root is never a trusted folder.
-        assert!(!trusted_by(Path::new("/home/me"), None, &[PathBuf::from("/")]));
+        assert!(!trusted_by(
+            Path::new("/home/me"),
+            None,
+            &[PathBuf::from("/")]
+        ));
     }
 }

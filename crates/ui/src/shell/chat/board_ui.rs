@@ -54,12 +54,21 @@ impl ChatPanel {
                 return;
             };
             let Ok(task) = this.update(cx, |_, cx| {
-                crate::shell::workbench::answer_question(&path, &handoff_id, &question_id, &answer, cx)
+                crate::shell::workbench::answer_question(
+                    &path,
+                    &handoff_id,
+                    &question_id,
+                    &answer,
+                    cx,
+                )
             }) else {
                 return;
             };
             if task.await.is_ok() {
-                ANSWERED.with(|a| a.borrow_mut().insert(answer_key(&plan_id, &question), answer));
+                ANSWERED.with(|a| {
+                    a.borrow_mut()
+                        .insert(answer_key(&plan_id, &question), answer)
+                });
                 _ = this.update(cx, |_, cx| cx.notify());
             }
         })

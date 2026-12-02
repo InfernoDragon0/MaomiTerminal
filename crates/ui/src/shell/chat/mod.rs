@@ -6,8 +6,8 @@
 //! first); [`ChatSession`] adds what the transcript does not hold yet: the reply being
 //! written, running tools, prompts and the turn's end.
 
-mod composer;
 mod board_ui;
+mod composer;
 mod dock;
 pub(crate) mod host;
 mod menus;
@@ -152,7 +152,12 @@ pub struct ChatPanel {
 
 impl ChatPanel {
     /// A chat in `cwd`; `resume` continues that Claude session.
-    pub fn new(cwd: PathBuf, resume: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        cwd: PathBuf,
+        resume: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let claude = settings::config(cx).claude;
         let mode = Mode::from_wire(&claude.mode).unwrap_or_default();
         let mut session = ChatSession::starting(cwd.display().to_string(), resume, mode, now_ms());
@@ -161,17 +166,25 @@ impl ChatPanel {
             TextareaState::new(window, cx)
                 .auto_grow(1, 10)
                 .submit_on_enter(true)
-                .placeholder("Message Claude… (@ to mention a file, / for commands, paste images or text)")
+                .placeholder(
+                    "Message Claude… (@ to mention a file, / for commands, paste images or text)",
+                )
         });
         let subs = vec![
-            cx.subscribe_in(&composer, window, |chat, _, event: &InputEvent, window, cx| {
-                if let InputEvent::PressEnter { shift: false, .. } = event {
-                    chat.submit(window, cx);
-                }
-            }),
+            cx.subscribe_in(
+                &composer,
+                window,
+                |chat, _, event: &InputEvent, window, cx| {
+                    if let InputEvent::PressEnter { shift: false, .. } = event {
+                        chat.submit(window, cx);
+                    }
+                },
+            ),
             // The tab closed: end its Claude process (the session stays resumable).
             cx.on_release(|chat: &mut Self, cx: &mut App| {
-                if let (Some(sidecar), Some(id)) = (chat.sidecar.clone(), chat.session.chat_id.take()) {
+                if let (Some(sidecar), Some(id)) =
+                    (chat.sidecar.clone(), chat.session.chat_id.take())
+                {
                     sidecar.forget(&id);
                     cx.background_executor()
                         .spawn(async move {
@@ -289,7 +302,9 @@ impl ChatPanel {
             None => match link.url.strip_prefix("maomi-file:") {
                 Some(rest) => {
                     let (path, line) = match rest.rsplit_once(':') {
-                        Some((p, l)) if !l.is_empty() && l.chars().all(|c| c.is_ascii_digit()) => (p, l.parse().ok()),
+                        Some((p, l)) if !l.is_empty() && l.chars().all(|c| c.is_ascii_digit()) => {
+                            (p, l.parse().ok())
+                        }
                         _ => (rest, None),
                     };
                     let path = self.cwd.join(path);
@@ -321,7 +336,12 @@ impl ChatPanel {
     }
 
     /// Opens a board card (or its plan) through the workspace's deep-link handler.
-    pub(super) fn open_board(&mut self, plan_id: &str, card_id: Option<&str>, cx: &mut Context<Self>) {
+    pub(super) fn open_board(
+        &mut self,
+        plan_id: &str,
+        card_id: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(board) = &self.board else {
             return;
         };
@@ -383,7 +403,11 @@ impl ChatPanel {
             }
             let reply = sidecar.call::<Value>("chatStart", json!([request])).await;
             let chat_id = match reply {
-                Ok(v) => v.get("chatId").and_then(Value::as_str).unwrap_or_default().to_owned(),
+                Ok(v) => v
+                    .get("chatId")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned(),
                 Err(err) => {
                     _ = this.update(cx, |chat, cx| {
                         chat.events = None;
@@ -450,7 +474,8 @@ impl ChatPanel {
     fn switch_session(&mut self, resume: Option<String>, cx: &mut Context<Self>) {
         self.close_process(cx);
         let mode = self.session.mode;
-        self.session = ChatSession::starting(self.cwd.display().to_string(), resume, mode, now_ms());
+        self.session =
+            ChatSession::starting(self.cwd.display().to_string(), resume, mode, now_ms());
         if let Some((model, effort)) = seed(&mut self.session, &settings::config(cx).claude) {
             self.compose.set_cache_key(model, effort);
         }
@@ -569,6 +594,10 @@ impl ChatPanel {
     /// Re-reads the newest page (plus the board and the "Used" loadout) off the UI thread.
     fn reload_transcript(&mut self, cx: &mut Context<Self>) {
         let Some(file) = self.transcript_file() else {
+            // A new chat has no transcript yet; the composer's plan flag still needs the board.
+            if self.board.is_none() {
+                self.load_board(cx);
+            }
             return;
         };
         if self.reading {
@@ -607,6 +636,24 @@ impl ChatPanel {
                     chat.reload_transcript(cx);
                 }
                 chat.changed(cx);
+            });
+        })
+        .detach();
+    }
+
+    fn load_board(&mut self, cx: &mut Context<Self>) {
+        let cwd = self.cwd.clone();
+        cx.spawn(async move |this, cx| {
+            let board = cx
+                .background_executor()
+                .spawn(async move { maomi_chat::board::load(&cwd, None) })
+                .await;
+            _ = this.update(cx, |chat, cx| {
+                // A transcript read may have landed first with the session's own view.
+                if chat.board.is_none() {
+                    chat.board = board.map(Arc::new);
+                    cx.notify();
+                }
             });
         })
         .detach();
@@ -677,9 +724,9 @@ impl ChatPanel {
         if !self.open.remove(&key) {
             self.open.insert(key);
         }
-        let file = agent_id.zip(self.session.session_id.as_deref()).and_then(|(agent, sid)| {
-            transcript::subagent_path(&self.session.cwd, sid, agent)
-        });
+        let file = agent_id
+            .zip(self.session.session_id.as_deref())
+            .and_then(|(agent, sid)| transcript::subagent_path(&self.session.cwd, sid, agent));
         if let Some(file) = file.filter(|_| !self.subagents.contains_key(tool_id)) {
             let tool_id = tool_id.to_owned();
             cx.spawn(async move |this, cx| {
@@ -714,7 +761,10 @@ impl ChatPanel {
             return;
         };
         cx.spawn(async move |this, cx| {
-            if let Ok(list) = sidecar.call::<Vec<McpServer>>("chatMcpStatus", json!([id])).await {
+            if let Ok(list) = sidecar
+                .call::<Vec<McpServer>>("chatMcpStatus", json!([id]))
+                .await
+            {
                 _ = this.update(cx, |chat, cx| {
                     chat.mcp = Some(list);
                     cx.notify();
@@ -744,14 +794,24 @@ impl ChatPanel {
     }
 
     /// `typed` shows in the bubble; `full` (typed plus pasted text and context) is sent.
-    fn send_text(&mut self, typed: String, full: String, images: Vec<Image>, cx: &mut Context<Self>) {
+    fn send_text(
+        &mut self,
+        typed: String,
+        full: String,
+        images: Vec<Image>,
+        cx: &mut Context<Self>,
+    ) {
         let now = now_ms();
         if self.session.phase == Phase::Working {
             self.session.enqueue(typed, full, images, now);
         } else {
             self.session.local.push(LocalMessage {
                 at: now,
-                text: if typed.is_empty() { "(image)".into() } else { typed },
+                text: if typed.is_empty() {
+                    "(image)".into()
+                } else {
+                    typed
+                },
                 queued: false,
             });
             self.send_input(Input { text: full, images }, cx);
@@ -785,7 +845,8 @@ impl ChatPanel {
                 text.push('\n');
             }
             text.push_str(&q.typed);
-            self.composer.update(cx, |c, cx| c.set_value(text, window, cx));
+            self.composer
+                .update(cx, |c, cx| c.set_value(text, window, cx));
             cx.notify();
         }
     }
@@ -796,7 +857,11 @@ impl ChatPanel {
         }
         self.session.answered(prompt_id, now_ms());
         self.question = QuestionDraft::default();
-        self.chat_call("chatAnswerPrompt", vec![json!(prompt_id), json!(answer)], cx);
+        self.chat_call(
+            "chatAnswerPrompt",
+            vec![json!(prompt_id), json!(answer)],
+            cx,
+        );
         self.changed(cx);
     }
 
@@ -906,7 +971,8 @@ impl Render for ChatPanel {
         if !self.inserts.is_empty() {
             let mut text = self.composer.read(cx).value().to_string();
             text.push_str(&std::mem::take(&mut self.inserts));
-            self.composer.update(cx, |c, cx| c.set_value(text, window, cx));
+            self.composer
+                .update(cx, |c, cx| c.set_value(text, window, cx));
         }
         self.sync_items(cx);
         self.render_chat(window, cx)
@@ -945,7 +1011,9 @@ fn status_of(s: &ChatSession, entries: &[Entry]) -> Option<AgentStatus> {
 
 fn start_error(err: &HostError) -> String {
     match err.code() {
-        "no-cli" => "Claude Code was not found. Install it, or set its path in Settings > Claude.".into(),
+        "no-cli" => {
+            "Claude Code was not found. Install it, or set its path in Settings > Claude.".into()
+        }
         "sdk-missing" => "The Claude Agent SDK is not installed.".into(),
         "too-many" => "Too many Claude chats are open. Close one and try again.".into(),
         _ => err.to_string(),
@@ -970,7 +1038,10 @@ fn first_prompt(entries: &[Entry]) -> Option<String> {
 /// model and effort of its last reply (its prompt cache was written with them, like
 /// AgentSummary); a new chat takes the last pick here, else Claude Code's own settings.
 /// Returns the resumed session's model and effort.
-fn seed(session: &mut ChatSession, claude: &maomi_config::ClaudeSettings) -> Option<(String, Option<String>)> {
+fn seed(
+    session: &mut ChatSession,
+    claude: &maomi_config::ClaudeSettings,
+) -> Option<(String, Option<String>)> {
     let (cli_model, cli_effort) = cli_defaults();
     session.model = claude.model.clone().or(cli_model).unwrap_or_default();
     session.effort = claude
@@ -1002,7 +1073,12 @@ fn cli_defaults() -> (Option<String>, Option<String>) {
         return (None, None);
     };
     let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
-    let s = |k: &str| v.get(k).and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_owned);
+    let s = |k: &str| {
+        v.get(k)
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+    };
     (s("model"), s("effortLevel"))
 }
 

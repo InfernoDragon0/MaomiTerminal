@@ -19,7 +19,10 @@ pub struct DiffLine {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InputView {
     Code(String),
-    Diff { path: String, hunks: Vec<Vec<DiffLine>> },
+    Diff {
+        path: String,
+        hunks: Vec<Vec<DiffLine>>,
+    },
     Fields(Vec<(String, String)>),
     Json(String),
 }
@@ -129,9 +132,10 @@ mod tests {
             input_view("Bash", r#"{"command":"cargo test"}"#),
             InputView::Code("cargo test".into())
         );
-        let InputView::Diff { hunks, .. } =
-            input_view("Edit", r#"{"file_path":"a.rs","old_string":"x","new_string":"y\nz"}"#)
-        else {
+        let InputView::Diff { hunks, .. } = input_view(
+            "Edit",
+            r#"{"file_path":"a.rs","old_string":"x","new_string":"y\nz"}"#,
+        ) else {
             panic!()
         };
         assert_eq!(hunks[0].len(), 3);

@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use base64::Engine as _;
+use gpui_kit::assets::IconName as AssetIcon;
+use gpui_kit::component::Icon;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::Textarea;
 use gpui_kit::component::switch::Switch;
@@ -27,6 +29,7 @@ use serde_json::json;
 use super::ChatPanel;
 use super::menus::sect_title;
 use crate::shell::agent::now_ms;
+use crate::shell::board::aurora_ring;
 use crate::{Palette, TERMINAL_FAMILY};
 
 /// The chat column's widest; wider panes centre it.
@@ -41,7 +44,16 @@ const PASTE_FOLD_LINES: usize = 12;
 const MAX_FILES: usize = 20_000;
 const MAX_SUGGESTIONS: usize = 8;
 /// Folders `@` never lists.
-const SKIP_DIRS: &[&str] = &[".git", "target", "node_modules", ".build-tmp", "dist", "build", ".next", ".venv"];
+const SKIP_DIRS: &[&str] = &[
+    ".git",
+    "target",
+    "node_modules",
+    ".build-tmp",
+    "dist",
+    "build",
+    ".next",
+    ".venv",
+];
 
 /// Commands the panel handles itself: (name, what it does).
 const LOCAL_COMMANDS: &[(&str, &str)] = &[
@@ -54,8 +66,15 @@ const LOCAL_COMMANDS: &[(&str, &str)] = &[
 ];
 
 pub(super) enum Attachment {
-    Text { lines: usize, text: String },
-    Image { name: String, image: Image, preview: Arc<gpui_kit::Image> },
+    Text {
+        lines: usize,
+        text: String,
+    },
+    Image {
+        name: String,
+        image: Image,
+        preview: Arc<gpui_kit::Image>,
+    },
     File(String),
 }
 
@@ -108,8 +127,12 @@ impl ChatPanel {
             return;
         };
         cx.spawn(async move |this, cx| {
-            let models = sidecar.call::<Vec<maomi_chat::protocol::ModelInfo>>("chatModels", json!([id])).await;
-            let commands = sidecar.call::<Vec<Command>>("chatCommands", json!([id])).await;
+            let models = sidecar
+                .call::<Vec<maomi_chat::protocol::ModelInfo>>("chatModels", json!([id]))
+                .await;
+            let commands = sidecar
+                .call::<Vec<Command>>("chatCommands", json!([id]))
+                .await;
             _ = this.update(cx, |chat, cx| {
                 if let Ok(models) = models {
                     chat.session.models = Some(models);
@@ -138,7 +161,11 @@ impl ChatPanel {
     pub(super) fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.composer.read(cx).value().to_string();
         let suggestions = self.suggestions(&text);
-        if let Some(s) = suggestions.get(self.compose.selected.min(suggestions.len().saturating_sub(1))) {
+        if let Some(s) = suggestions.get(
+            self.compose
+                .selected
+                .min(suggestions.len().saturating_sub(1)),
+        ) {
             self.accept(s.clone(), window, cx);
             return;
         }
@@ -146,7 +173,8 @@ impl ChatPanel {
         if let Some(name) = typed.strip_prefix('/')
             && LOCAL_COMMANDS.iter().any(|(n, _)| *n == name)
         {
-            self.composer.update(cx, |c, cx| c.set_value("", window, cx));
+            self.composer
+                .update(cx, |c, cx| c.set_value("", window, cx));
             self.run_local(name, cx);
             return;
         }
@@ -174,7 +202,8 @@ impl ChatPanel {
             }
             full.push_str(&files.join(" "));
         }
-        self.composer.update(cx, |c, cx| c.set_value("", window, cx));
+        self.composer
+            .update(cx, |c, cx| c.set_value("", window, cx));
         self.compose.popup = None;
         self.send_text(typed, full, images, cx);
     }
@@ -246,7 +275,8 @@ impl ChatPanel {
             match entry {
                 ClipboardEntry::Image(image) => {
                     if self.images() >= MAX_IMAGES {
-                        self.session.message = format!("A message takes up to {MAX_IMAGES} images.");
+                        self.session.message =
+                            format!("A message takes up to {MAX_IMAGES} images.");
                         handled = true;
                         continue;
                     }
@@ -269,7 +299,9 @@ impl ChatPanel {
                 ClipboardEntry::ExternalPaths(paths) => {
                     for path in paths.paths() {
                         let rel = path.strip_prefix(&self.cwd).unwrap_or(path);
-                        self.compose.attachments.push(Attachment::File(rel.display().to_string().replace('\\', "/")));
+                        self.compose.attachments.push(Attachment::File(
+                            rel.display().to_string().replace('\\', "/"),
+                        ));
                     }
                     handled = true;
                 }
@@ -282,7 +314,11 @@ impl ChatPanel {
     }
 
     fn images(&self) -> usize {
-        self.compose.attachments.iter().filter(|a| matches!(a, Attachment::Image { .. })).count()
+        self.compose
+            .attachments
+            .iter()
+            .filter(|a| matches!(a, Attachment::Image { .. }))
+            .count()
     }
 
     // ---- suggestions ----------------------------------------------------------------------
@@ -292,12 +328,20 @@ impl ChatPanel {
         if self.compose.dismissed.as_deref() == Some(text) {
             return Vec::new();
         }
-        if let Some(q) = text.strip_prefix('/').filter(|q| !q.contains(char::is_whitespace)) {
+        if let Some(q) = text
+            .strip_prefix('/')
+            .filter(|q| !q.contains(char::is_whitespace))
+        {
             let q = q.to_ascii_lowercase();
             let mut out: Vec<Suggestion> = LOCAL_COMMANDS
                 .iter()
                 .map(|(n, d)| (n.to_string(), d.to_string()))
-                .chain(self.compose.commands.iter().map(|c| (c.name.trim_start_matches('/').to_owned(), c.description.clone())))
+                .chain(self.compose.commands.iter().map(|c| {
+                    (
+                        c.name.trim_start_matches('/').to_owned(),
+                        c.description.clone(),
+                    )
+                }))
                 .filter(|(n, _)| n.to_ascii_lowercase().contains(&q))
                 .map(|(n, d)| Suggestion {
                     value: format!("/{n}"),
@@ -359,7 +403,8 @@ impl ChatPanel {
             format!("{} ", s.value)
         };
         self.compose.selected = 0;
-        self.composer.update(cx, |c, cx| c.set_value(next, window, cx));
+        self.composer
+            .update(cx, |c, cx| c.set_value(next, window, cx));
         cx.notify();
     }
 
@@ -370,7 +415,10 @@ impl ChatPanel {
         self.compose.listing = true;
         let root = self.cwd.clone();
         cx.spawn(async move |this, cx| {
-            let files = cx.background_executor().spawn(async move { list_files(&root) }).await;
+            let files = cx
+                .background_executor()
+                .spawn(async move { list_files(&root) })
+                .await;
             _ = this.update(cx, |chat, cx| {
                 chat.compose.files = Some(Arc::new(files));
                 chat.compose.listing = false;
@@ -381,7 +429,12 @@ impl ChatPanel {
     }
 
     /// Arrow keys, Tab and Esc drive the suggestion list while it shows.
-    fn on_composer_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn on_composer_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let text = self.composer.read(cx).value().to_string();
         let list = self.suggestions(&text);
         if list.is_empty() {
@@ -403,12 +456,22 @@ impl ChatPanel {
 
     // ---- render ---------------------------------------------------------------------------
 
-    pub(super) fn render_composer(&mut self, p: &Palette, enabled: bool, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_composer(
+        &mut self,
+        p: &Palette,
+        enabled: bool,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let text = self.composer.read(cx).value().to_string();
         if mention_query(&text).is_some() {
             self.ensure_files(cx);
         }
-        let suggestions = if enabled { self.suggestions(&text) } else { Vec::new() };
+        let suggestions = if enabled {
+            self.suggestions(&text)
+        } else {
+            Vec::new()
+        };
         if self.compose.selected >= suggestions.len() {
             self.compose.selected = 0;
         }
@@ -437,26 +500,39 @@ impl ChatPanel {
                         .bg(p.surface_2.to_hsla())
                         .text_size(px(12.))
                         .child(div().flex_1().min_w_0().child(text))
-                        .child(Button::new("cache-back").small().outline().label("Switch back").on_click(cx.listener(
-                            move |c, _, _, cx| c.set_model(back_model.clone(), back_effort.clone(), cx),
-                        ))),
+                        .child(
+                            Button::new("cache-back")
+                                .small()
+                                .outline()
+                                .label("Switch back")
+                                .on_click(cx.listener(move |c, _, _, cx| {
+                                    c.set_model(back_model.clone(), back_effort.clone(), cx)
+                                })),
+                        ),
                 )
             })
-            .when(!self.compose.attachments.is_empty(), |d| d.child(self.render_attachments(p, cx)))
+            .when(!self.compose.attachments.is_empty(), |d| {
+                d.child(self.render_attachments(p, cx))
+            })
             .child(
                 div()
-                    .on_key_down(cx.listener(|c, e: &KeyDownEvent, window, cx| c.on_composer_key(e, window, cx)))
-                    .child(
-                        Textarea::new(&self.composer)
-                            .disabled(!enabled)
-                            .on_paste(move |item, _, cx| {
-                                this.update(cx, |c, cx| c.on_paste(item, cx)).unwrap_or(false)
-                            }),
-                    ),
+                    .on_key_down(cx.listener(|c, e: &KeyDownEvent, window, cx| {
+                        c.on_composer_key(e, window, cx)
+                    }))
+                    .child(Textarea::new(&self.composer).disabled(!enabled).on_paste(
+                        move |item, _, cx| {
+                            this.update(cx, |c, cx| c.on_paste(item, cx))
+                                .unwrap_or(false)
+                        },
+                    )),
             )
             .child(self.render_controls(p, enabled, working, cx))
-            .when(!suggestions.is_empty(), |d| d.child(self.render_suggestions(&suggestions, p, cx)))
-            .when_some(self.compose.popup, |d, popup| d.child(self.render_popup(popup, p, cx)));
+            .when(!suggestions.is_empty(), |d| {
+                d.child(self.render_suggestions(&suggestions, p, cx))
+            })
+            .when_some(self.compose.popup, |d, popup| {
+                d.child(self.render_popup(popup, p, cx))
+            });
 
         div()
             .flex()
@@ -478,15 +554,26 @@ impl ChatPanel {
 
     fn cache_warning(&self) -> Option<(String, Option<String>, Option<String>)> {
         let s = &self.session;
-        let warm = usage::cache_timer(s.last_turn.as_ref().map(|t| t.at), s.cache_ttl_ms, false, now_ms())
-            .is_some_and(|t| !t.expired);
+        let warm = usage::cache_timer(
+            s.last_turn.as_ref().map(|t| t.at),
+            s.cache_ttl_ms,
+            false,
+            now_ms(),
+        )
+        .is_some_and(|t| !t.expired);
         let current = CacheKey {
             model: s.model.clone(),
             effort: s.effort.clone(),
         };
         let tokens = s.context.as_ref().map_or(0, |c| c.tokens);
-        cache_change_warning(self.compose.cache_key.as_ref(), &current, s.models.as_deref(), tokens, warm)
-            .map(|w| (w.text, w.back_model, w.back_effort))
+        cache_change_warning(
+            self.compose.cache_key.as_ref(),
+            &current,
+            s.models.as_deref(),
+            tokens,
+            warm,
+        )
+        .map(|w| (w.text, w.back_model, w.back_effort))
     }
 
     fn render_attachments(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
@@ -496,9 +583,17 @@ impl ChatPanel {
             .gap(px(6.))
             .children(self.compose.attachments.iter().enumerate().map(|(i, a)| {
                 let (icon, label, preview) = match a {
-                    Attachment::Text { lines, .. } => ("≡", format!("Pasted text · {lines} lines"), None),
-                    Attachment::Image { name, preview, .. } => ("", name.clone(), Some(preview.clone())),
-                    Attachment::File(path) => ("⌖", format!("@{}", path.rsplit('/').next().unwrap_or(path)), None),
+                    Attachment::Text { lines, .. } => {
+                        ("≡", format!("Pasted text · {lines} lines"), None)
+                    }
+                    Attachment::Image { name, preview, .. } => {
+                        ("", name.clone(), Some(preview.clone()))
+                    }
+                    Attachment::File(path) => (
+                        "⌖",
+                        format!("@{}", path.rsplit('/').next().unwrap_or(path)),
+                        None,
+                    ),
                 };
                 div()
                     .flex()
@@ -511,8 +606,12 @@ impl ChatPanel {
                     .border_1()
                     .border_color(p.line.to_hsla())
                     .text_size(px(11.5))
-                    .when(!icon.is_empty(), |d| d.child(div().text_color(p.muted.to_hsla()).child(icon)))
-                    .when_some(preview, |d, image| d.child(img(image).size(px(18.)).rounded(px(3.))))
+                    .when(!icon.is_empty(), |d| {
+                        d.child(div().text_color(p.muted.to_hsla()).child(icon))
+                    })
+                    .when_some(preview, |d, image| {
+                        d.child(img(image).size(px(18.)).rounded(px(3.)))
+                    })
                     .child(label)
                     .child(
                         div()
@@ -552,12 +651,24 @@ impl ChatPanel {
         cx.notify();
     }
 
-    fn render_controls(&self, p: &Palette, enabled: bool, working: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn render_controls(
+        &self,
+        p: &Palette,
+        enabled: bool,
+        working: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let s = &self.session;
         let model_name = s
             .current_model()
             .map(|m| m.display_name.clone())
-            .unwrap_or_else(|| if s.model.is_empty() { "Default model".into() } else { format::model_name(&s.model) });
+            .unwrap_or_else(|| {
+                if s.model.is_empty() {
+                    "Default model".into()
+                } else {
+                    format::model_name(&s.model)
+                }
+            });
         let reviews = board::session_reviews(self.board.as_deref(), s.session_id.as_deref()).len();
         let plans = board::open_plans(self.board.as_deref()).len();
         let mode = s.mode;
@@ -567,7 +678,12 @@ impl ChatPanel {
             .gap(px(4.))
             .child(
                 self.pick_button("pick-model", p)
-                    .child(div().font_weight(FontWeight::SEMIBOLD).text_color(super::stream::model_color(&s.model, p)).child(model_name))
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(super::stream::model_color(&s.model, p))
+                            .child(model_name),
+                    )
                     .when_some(s.effort.clone(), |d, e| d.child(format!("· {e}")))
                     .child(div().text_color(p.muted.to_hsla()).child("▾"))
                     .on_click(cx.listener(|c, _, _, cx| c.toggle_popup(Popup::Model, cx))),
@@ -578,8 +694,11 @@ impl ChatPanel {
                     .child(div().font_weight(FontWeight::SEMIBOLD).child(mode.label()))
                     .child(div().text_color(p.muted.to_hsla()).child("▾"))
                     .tooltip(move |window, cx| {
-                        gpui_kit::component::tooltip::Tooltip::new(format!("Permission mode: {}", mode.description()))
-                            .build(window, cx)
+                        gpui_kit::component::tooltip::Tooltip::new(format!(
+                            "Permission mode: {}",
+                            mode.description()
+                        ))
+                        .build(window, cx)
                     })
                     .on_click(cx.listener(|c, _, _, cx| c.toggle_popup(Popup::Mode, cx))),
             )
@@ -601,15 +720,29 @@ impl ChatPanel {
             })
             .child(div().flex_1())
             .when(plans > 0, |d| {
-                d.child(
-                    self.pick_button("pick-plans", p)
-                        .text_color(p.accent.to_hsla())
-                        .child("⚑")
-                        .tooltip(|window, cx| {
-                            gpui_kit::component::tooltip::Tooltip::new("Where we left off: continue a plan").build(window, cx)
-                        })
-                        .on_click(cx.listener(|c, _, _, cx| c.toggle_popup(Popup::Plans, cx))),
-                )
+                // Same rainbow flag as the Workbench dock's plan rows.
+                let open = self.compose.popup == Some(Popup::Plans);
+                let (hover, emph) = (p.surface_3.to_hsla(), p.fg_emph.to_hsla());
+                let face = div()
+                    .id("pick-plans")
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size(px(22.))
+                    .rounded(px(6.))
+                    .cursor_pointer()
+                    .bg(if open { p.surface_3 } else { p.surface_2 }.to_hsla())
+                    .text_color(if open { emph } else { p.muted.to_hsla() })
+                    .hover(move |s| s.bg(hover).text_color(emph))
+                    .child(Icon::new(AssetIcon::Flag).size(px(12.)))
+                    .tooltip(|window, cx| {
+                        gpui_kit::component::tooltip::Tooltip::new(
+                            "Where we left off: continue a plan",
+                        )
+                        .build(window, cx)
+                    })
+                    .on_click(cx.listener(|c, _, _, cx| c.toggle_popup(Popup::Plans, cx)));
+                d.child(aurora_ring(face, 6., p))
             })
             .when(working, |d| {
                 d.child(
@@ -637,7 +770,12 @@ impl ChatPanel {
     }
 
     /// A popup over the composer, anchored above it.
-    fn popup_box(&self, id: &'static str, p: &Palette, cx: &mut Context<Self>) -> gpui_kit::Stateful<gpui_kit::Div> {
+    fn popup_box(
+        &self,
+        id: &'static str,
+        p: &Palette,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::Stateful<gpui_kit::Div> {
         div()
             .id(id)
             .absolute()
@@ -701,15 +839,32 @@ impl ChatPanel {
                 for m in models {
                     let value = m.value.clone();
                     list = list.child(
-                        Self::row(SharedString::from(format!("model:{}", m.value)), current.as_deref() == Some(&m.value), p)
-                            .child(
-                                div()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(super::stream::model_color(m.resolved_model.as_deref().unwrap_or(&m.value), p))
-                                    .child(m.display_name.clone()),
-                            )
-                            .child(div().flex_1().min_w_0().truncate().text_size(px(11.5)).text_color(p.muted.to_hsla()).child(m.description.clone()))
-                            .on_click(cx.listener(move |c, _, _, cx| c.set_model(Some(value.clone()), None, cx))),
+                        Self::row(
+                            SharedString::from(format!("model:{}", m.value)),
+                            current.as_deref() == Some(&m.value),
+                            p,
+                        )
+                        .child(
+                            div()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(super::stream::model_color(
+                                    m.resolved_model.as_deref().unwrap_or(&m.value),
+                                    p,
+                                ))
+                                .child(m.display_name.clone()),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(11.5))
+                                .text_color(p.muted.to_hsla())
+                                .child(m.description.clone()),
+                        )
+                        .on_click(cx.listener(move |c, _, _, cx| {
+                            c.set_model(Some(value.clone()), None, cx)
+                        })),
                     );
                 }
                 let effort = div()
@@ -717,13 +872,19 @@ impl ChatPanel {
                     .border_t_1()
                     .border_color(p.line.to_hsla())
                     .child(sect_title("Effort", p))
-                    .child(div().flex().gap(px(4.)).px(px(8.)).pb(px(6.)).children(efforts.into_iter().map(|e| {
-                        let on = s.effort.as_deref() == Some(e.as_str());
-                        let effort = e.clone();
-                        let b = Button::new(SharedString::from(format!("effort:{e}"))).xsmall().label(e);
-                        let b = if on { b.primary() } else { b.ghost() };
-                        b.on_click(cx.listener(move |c, _, _, cx| c.set_model(None, Some(effort.clone()), cx)))
-                    })));
+                    .child(div().flex().gap(px(4.)).px(px(8.)).pb(px(6.)).children(
+                        efforts.into_iter().map(|e| {
+                            let on = s.effort.as_deref() == Some(e.as_str());
+                            let effort = e.clone();
+                            let b = Button::new(SharedString::from(format!("effort:{e}")))
+                                .xsmall()
+                                .label(e);
+                            let b = if on { b.primary() } else { b.ghost() };
+                            b.on_click(cx.listener(move |c, _, _, cx| {
+                                c.set_model(None, Some(effort.clone()), cx)
+                            }))
+                        }),
+                    ));
                 self.popup_box("pop-model", p, cx)
                     .flex()
                     .flex_col()
@@ -733,32 +894,75 @@ impl ChatPanel {
                     .into_any_element()
             }
             Popup::Mode => {
-                let mut list = self.popup_box("pop-mode", p, cx).child(sect_title("Permission mode", p));
+                let mut list = self
+                    .popup_box("pop-mode", p, cx)
+                    .child(sect_title("Permission mode", p));
                 for mode in Mode::ALL {
                     list = list.child(
-                        Self::row(SharedString::from(format!("mode:{}", mode.wire())), s.mode == mode, p)
-                            .child(div().flex_none().w(px(70.)).font_weight(FontWeight::SEMIBOLD).text_color(mode_color(mode, p)).child(mode.label()))
-                            .child(div().flex_1().text_size(px(11.5)).text_color(p.muted.to_hsla()).child(mode.description()))
-                            .on_click(cx.listener(move |c, _, _, cx| c.set_mode(mode, cx))),
+                        Self::row(
+                            SharedString::from(format!("mode:{}", mode.wire())),
+                            s.mode == mode,
+                            p,
+                        )
+                        .child(
+                            div()
+                                .flex_none()
+                                .w(px(70.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(mode_color(mode, p))
+                                .child(mode.label()),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .text_size(px(11.5))
+                                .text_color(p.muted.to_hsla())
+                                .child(mode.description()),
+                        )
+                        .on_click(cx.listener(move |c, _, _, cx| c.set_mode(mode, cx))),
                     );
                 }
                 list.into_any_element()
             }
             Popup::Reviews => {
-                let reviews = board::session_reviews(self.board.as_deref(), s.session_id.as_deref());
-                let project = self.board.as_ref().map(|b| b.project_key.clone()).unwrap_or_default();
-                let mut list = self.popup_box("pop-reviews", p, cx).child(sect_title("Waiting for your review", p));
+                let reviews =
+                    board::session_reviews(self.board.as_deref(), s.session_id.as_deref());
+                let project = self
+                    .board
+                    .as_ref()
+                    .map(|b| b.project_key.clone())
+                    .unwrap_or_default();
+                let mut list = self
+                    .popup_box("pop-reviews", p, cx)
+                    .child(sect_title("Waiting for your review", p));
                 for r in reviews {
                     let link = match &r.target {
                         board::ReviewTarget::Card { plan_id, card_id } => {
                             format!("maomi://plans?project={project}&plan={plan_id}&card={card_id}")
                         }
-                        board::ReviewTarget::Mockup { id } => format!("maomi://mockups?project={project}&id={id}"),
+                        board::ReviewTarget::Mockup { id } => {
+                            format!("maomi://mockups?project={project}&id={id}")
+                        }
                     };
                     list = list.child(
                         Self::row(SharedString::from(format!("rev:{}", r.key)), false, p)
-                            .child(div().flex_none().max_w(px(180.)).truncate().font_weight(FontWeight::SEMIBOLD).child(r.title))
-                            .child(div().flex_1().min_w_0().truncate().text_size(px(11.5)).text_color(p.muted.to_hsla()).child(r.sub))
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .max_w(px(180.))
+                                    .truncate()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(r.title),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(px(11.5))
+                                    .text_color(p.muted.to_hsla())
+                                    .child(r.sub),
+                            )
                             .on_click(cx.listener(move |c, _, _, cx| {
                                 c.compose.popup = None;
                                 cx.emit(super::ChatPanelEvent::OpenLink(link.clone()));
@@ -768,15 +972,29 @@ impl ChatPanel {
                 list.into_any_element()
             }
             Popup::Plans => {
-                let mut list = self.popup_box("pop-plans", p, cx).child(sect_title("Where we left off", p));
+                let mut list = self
+                    .popup_box("pop-plans", p, cx)
+                    .child(sect_title("Where we left off", p));
                 for (id, title, progress) in board::open_plans(self.board.as_deref()) {
                     let prompt = format!(
                         "Continue plan \"{title}\" ({id}) on the Maomi board: open_plan {{plan: \"{id}\"}}, then frontier {{plan}} with your own agent limits, then claim {{start: true}} the card it ranks first."
                     );
                     list = list.child(
                         Self::row(SharedString::from(format!("plan:{id}")), false, p)
-                            .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).child(title))
-                            .child(div().text_size(px(11.5)).text_color(p.muted.to_hsla()).child(format!("{}%", progress.round())))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(title),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(11.5))
+                                    .text_color(p.muted.to_hsla())
+                                    .child(format!("{}%", progress.round())),
+                            )
                             .on_click(cx.listener(move |c, _, _, cx| {
                                 c.compose.popup = None;
                                 c.inserts.push_str(&prompt);
@@ -789,7 +1007,12 @@ impl ChatPanel {
         }
     }
 
-    fn render_suggestions(&self, list: &[Suggestion], p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    fn render_suggestions(
+        &self,
+        list: &[Suggestion],
+        p: &Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let selected = self.compose.selected;
         let mut col = div()
             .id("suggestions")
@@ -815,8 +1038,18 @@ impl ChatPanel {
                             .when(!s.file, |d| d.font_family(TERMINAL_FAMILY))
                             .child(s.label.clone()),
                     )
-                    .child(div().flex_1().min_w_0().truncate().text_size(px(11.5)).text_color(p.muted.to_hsla()).child(s.hint.clone()))
-                    .on_click(cx.listener(move |c, _, window, cx| c.accept(pick.clone(), window, cx))),
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(11.5))
+                            .text_color(p.muted.to_hsla())
+                            .child(s.hint.clone()),
+                    )
+                    .on_click(
+                        cx.listener(move |c, _, window, cx| c.accept(pick.clone(), window, cx)),
+                    ),
             );
         }
         col.into_any_element()
@@ -829,7 +1062,12 @@ impl ChatPanel {
         let now = now_ms();
         let rows = usage::usage_rows(&s.windows, now);
         let ctx = usage::context_row(s.context.as_ref());
-        let cache = usage::cache_timer(s.last_turn.as_ref().map(|t| t.at), s.cache_ttl_ms, s.phase == Phase::Working, now);
+        let cache = usage::cache_timer(
+            s.last_turn.as_ref().map(|t| t.at),
+            s.cache_ttl_ms,
+            s.phase == Phase::Working,
+            now,
+        );
         let totals = usage::session_totals(&s.model_usage, s.cost_usd);
         // Always shown, like the mockup; the sidecar reports usage when a turn ends, so values
         // read "–" until the first one has.
@@ -874,16 +1112,12 @@ impl ChatPanel {
         }
         for r in rows.iter().filter(|r| r.folded) {
             line = line.child(
-                div()
-                    .flex()
-                    .gap(px(4.))
-                    .child(r.short.clone())
-                    .child(
-                        div()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(level_color(r.level, p))
-                            .child(r.percent.map_or("–".into(), |v| format!("{}%", v.round()))),
-                    ),
+                div().flex().gap(px(4.)).child(r.short.clone()).child(
+                    div()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(level_color(r.level, p))
+                        .child(r.percent.map_or("–".into(), |v| format!("{}%", v.round()))),
+                ),
             );
         }
         if let Some(c) = &ctx {
@@ -894,7 +1128,12 @@ impl ChatPanel {
                     .gap(px(5.))
                     .child("ctx")
                     .child(bar(c.percent, c.level, 54.))
-                    .child(div().font_weight(FontWeight::SEMIBOLD).text_color(level_color(c.level, p)).child(format!("{}%", c.percent.round()))),
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(level_color(c.level, p))
+                            .child(format!("{}%", c.percent.round())),
+                    ),
             );
         } else {
             line = line.child(
@@ -910,11 +1149,12 @@ impl ChatPanel {
         line = line.child(div().flex_1());
         if let Some(t) = &cache {
             line = line.child(
-                div()
-                    .flex()
-                    .gap(px(4.))
-                    .child("◷")
-                    .child(div().font_weight(FontWeight::SEMIBOLD).text_color(level_color(t.level, p)).child(t.label.clone())),
+                div().flex().gap(px(4.)).child("◷").child(
+                    div()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(level_color(t.level, p))
+                        .child(t.label.clone()),
+                ),
             );
         }
         line = line.child(if open { "▴" } else { "▾" });
@@ -932,13 +1172,25 @@ impl ChatPanel {
             };
             let mut col = div().flex().flex_col().gap(px(5.)).px(px(14.)).pb(px(8.));
             for r in &rows {
-                col = col.child(bar_row(r.label.clone(), bar(r.percent.unwrap_or(0.), r.level, 200.).w_full(), r.resets.clone()));
+                col = col.child(bar_row(
+                    r.label.clone(),
+                    bar(r.percent.unwrap_or(0.), r.level, 200.).w_full(),
+                    r.resets.clone(),
+                ));
             }
             if let Some(c) = &ctx {
-                col = col.child(bar_row("Context".into(), bar(c.percent, c.level, 200.).w_full(), c.text.clone()));
+                col = col.child(bar_row(
+                    "Context".into(),
+                    bar(c.percent, c.level, 200.).w_full(),
+                    c.text.clone(),
+                ));
             }
             if let Some(t) = &cache {
-                col = col.child(bar_row("Prompt cache".into(), bar(f64::from(t.fraction) * 100., t.level, 200.).w_full(), t.detail.clone()));
+                col = col.child(bar_row(
+                    "Prompt cache".into(),
+                    bar(f64::from(t.fraction) * 100., t.level, 200.).w_full(),
+                    t.detail.clone(),
+                ));
             }
             if let Some(t) = &totals {
                 let mut foot = vec![format!("This chat {} tokens", format::tokens(t.tokens))];
@@ -946,7 +1198,14 @@ impl ChatPanel {
                     foot.push(format!("cache {c}%"));
                 }
                 foot.push(format!("est. {}", format::usd(t.cost_usd)));
-                col = col.child(div().flex().gap(px(14.)).text_size(px(11.)).text_color(p.muted.to_hsla()).children(foot));
+                col = col.child(
+                    div()
+                        .flex()
+                        .gap(px(14.))
+                        .text_size(px(11.))
+                        .text_color(p.muted.to_hsla())
+                        .children(foot),
+                );
             }
             col
         });
@@ -956,7 +1215,15 @@ impl ChatPanel {
                 .justify_center()
                 .border_t_1()
                 .border_color(p.line.to_hsla())
-                .child(div().w_full().max_w(px(MAX_COL + 28.)).flex().flex_col().child(line).children(body))
+                .child(
+                    div()
+                        .w_full()
+                        .max_w(px(MAX_COL + 28.))
+                        .flex()
+                        .flex_col()
+                        .child(line)
+                        .children(body),
+                )
                 .into_any_element(),
         )
     }
@@ -980,23 +1247,51 @@ impl ChatPanel {
                     .flex()
                     .items_center()
                     .gap(px(6.))
-                    .child(div().flex_1().font_weight(FontWeight::SEMIBOLD).text_color(p.fg_emph.to_hsla()).child("MCP servers"))
-                    .child(Button::new("mcp-refresh").xsmall().ghost().label("Refresh").on_click(cx.listener(|c, _, _, cx| c.refresh_mcp(cx))))
-                    .child(Button::new("mcp-close").xsmall().ghost().label("✕").on_click(cx.listener(|c, _, _, cx| {
-                        c.compose.mcp_open = false;
-                        cx.notify();
-                    }))),
+                    .child(
+                        div()
+                            .flex_1()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(p.fg_emph.to_hsla())
+                            .child("MCP servers"),
+                    )
+                    .child(
+                        Button::new("mcp-refresh")
+                            .xsmall()
+                            .ghost()
+                            .label("Refresh")
+                            .on_click(cx.listener(|c, _, _, cx| c.refresh_mcp(cx))),
+                    )
+                    .child(
+                        Button::new("mcp-close")
+                            .xsmall()
+                            .ghost()
+                            .label("✕")
+                            .on_click(cx.listener(|c, _, _, cx| {
+                                c.compose.mcp_open = false;
+                                cx.notify();
+                            })),
+                    ),
             );
         match &self.mcp {
             None => {
-                col = col.child(div().text_size(px(12.)).text_color(p.muted.to_hsla()).child(if self.session.chat_id.is_some() {
-                    "Loading…"
-                } else {
-                    "The list arrives once the chat has started."
-                }));
+                col = col.child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(p.muted.to_hsla())
+                        .child(if self.session.chat_id.is_some() {
+                            "Loading…"
+                        } else {
+                            "The list arrives once the chat has started."
+                        }),
+                );
             }
             Some(list) if list.is_empty() => {
-                col = col.child(div().text_size(px(12.)).text_color(p.muted.to_hsla()).child("No MCP servers in this chat."));
+                col = col.child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(p.muted.to_hsla())
+                        .child("No MCP servers in this chat."),
+                );
             }
             Some(list) => {
                 for server in list {
@@ -1020,35 +1315,66 @@ impl ChatPanel {
                             .gap(px(8.))
                             .py(px(3.))
                             .text_size(px(12.5))
-                            .child(div().flex_none().size(px(8.)).rounded_full().bg(color.to_hsla()))
-                            .child(div().flex_1().min_w_0().truncate().child(server.name.clone()))
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .size(px(8.))
+                                    .rounded_full()
+                                    .bg(color.to_hsla()),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .child(server.name.clone()),
+                            )
                             .child(
                                 div()
                                     .id(SharedString::from(format!("mcp-st:{}", server.name)))
                                     .text_size(px(11.5))
                                     .text_color(p.muted.to_hsla())
                                     .when_some(server.error.clone(), |d, e| {
-                                        d.tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(e.clone()).build(window, cx))
+                                        d.tooltip(move |window, cx| {
+                                            gpui_kit::component::tooltip::Tooltip::new(e.clone())
+                                                .build(window, cx)
+                                        })
                                     })
                                     .child(status),
                             )
-                            .when(matches!(server.status.as_str(), "failed" | "needs-auth"), |d| {
-                                d.child(
-                                    Button::new(SharedString::from(format!("mcp-re:{}", server.name)))
+                            .when(
+                                matches!(server.status.as_str(), "failed" | "needs-auth"),
+                                |d| {
+                                    d.child(
+                                        Button::new(SharedString::from(format!(
+                                            "mcp-re:{}",
+                                            server.name
+                                        )))
                                         .xsmall()
                                         .outline()
                                         .label("Reconnect")
-                                        .on_click(cx.listener(move |c, _, _, cx| {
-                                            c.chat_call("chatMcpReconnect", vec![json!(name_r)], cx);
-                                            c.refresh_mcp(cx);
-                                        })),
-                                )
-                            })
+                                        .on_click(
+                                            cx.listener(move |c, _, _, cx| {
+                                                c.chat_call(
+                                                    "chatMcpReconnect",
+                                                    vec![json!(name_r)],
+                                                    cx,
+                                                );
+                                                c.refresh_mcp(cx);
+                                            }),
+                                        ),
+                                    )
+                                },
+                            )
                             .child(
                                 Switch::new(SharedString::from(format!("mcp-on:{}", server.name)))
                                     .checked(on)
                                     .on_click(cx.listener(move |c, checked: &bool, _, cx| {
-                                        c.chat_call("chatMcpToggle", vec![json!(name_t), json!(*checked)], cx);
+                                        c.chat_call(
+                                            "chatMcpToggle",
+                                            vec![json!(name_t), json!(*checked)],
+                                            cx,
+                                        );
                                         c.refresh_mcp(cx);
                                     })),
                             ),
@@ -1103,7 +1429,11 @@ fn image_attachment(format: ImageFormat, bytes: Vec<u8>) -> Option<Attachment> {
         ImageFormat::Webp => "image/webp",
         _ => return None,
     };
-    let bytes = if format == ImageFormat::Png { scaled_png(bytes) } else { bytes };
+    let bytes = if format == ImageFormat::Png {
+        scaled_png(bytes)
+    } else {
+        bytes
+    };
     let preview = Arc::new(gpui_kit::Image::from_bytes(format, bytes.clone()));
     let ext = media_type.trim_start_matches("image/");
     Some(Attachment::Image {
@@ -1123,7 +1453,11 @@ fn scaled_png(bytes: Vec<u8>) -> Vec<u8> {
     if img.width().max(img.height()) <= MAX_IMAGE_SIDE {
         return bytes;
     }
-    let scaled = img.resize(MAX_IMAGE_SIDE, MAX_IMAGE_SIDE, image::imageops::FilterType::Triangle);
+    let scaled = img.resize(
+        MAX_IMAGE_SIDE,
+        MAX_IMAGE_SIDE,
+        image::imageops::FilterType::Triangle,
+    );
     let mut out = std::io::Cursor::new(Vec::new());
     match scaled.write_to(&mut out, image::ImageFormat::Png) {
         Ok(()) => out.into_inner(),
@@ -1136,11 +1470,15 @@ fn list_files(root: &Path) -> Vec<String> {
     let mut out = Vec::new();
     let mut stack: Vec<PathBuf> = vec![root.to_owned()];
     while let Some(dir) = stack.pop() {
-        let Ok(read) = std::fs::read_dir(&dir) else { continue };
+        let Ok(read) = std::fs::read_dir(&dir) else {
+            continue;
+        };
         for entry in read.flatten() {
             let path = entry.path();
             let name = entry.file_name().to_string_lossy().into_owned();
-            let Ok(kind) = entry.file_type() else { continue };
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
             if kind.is_dir() {
                 if !SKIP_DIRS.contains(&name.as_str()) {
                     stack.push(path);

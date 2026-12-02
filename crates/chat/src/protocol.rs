@@ -179,7 +179,10 @@ pub enum Block {
 pub enum ResultImage {
     Data(Image),
     #[serde(rename_all = "camelCase")]
-    Omitted { media_type: String, omitted_bytes: u64 },
+    Omitted {
+        media_type: String,
+        omitted_bytes: u64,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -506,8 +509,15 @@ mod tests {
     fn result_images_keep_omitted_sizes() {
         let i: ResultImage =
             serde_json::from_str(r#"{"mediaType":"image/png","omittedBytes":9000000}"#).unwrap();
-        assert!(matches!(i, ResultImage::Omitted { omitted_bytes: 9000000, .. }));
-        let i: ResultImage = serde_json::from_str(r#"{"mediaType":"image/png","data":"AA=="}"#).unwrap();
+        assert!(matches!(
+            i,
+            ResultImage::Omitted {
+                omitted_bytes: 9000000,
+                ..
+            }
+        ));
+        let i: ResultImage =
+            serde_json::from_str(r#"{"mediaType":"image/png","data":"AA=="}"#).unwrap();
         assert!(matches!(i, ResultImage::Data(_)));
     }
 }

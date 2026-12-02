@@ -124,7 +124,10 @@ impl ImagePreview {
 
     /// The picture's size in logical pixels at 100 % (one image pixel per device pixel).
     fn logical_size(&self, scale: f32) -> (f32, f32) {
-        (self.width.get().max(1) as f32 / scale, self.height.get().max(1) as f32 / scale)
+        (
+            self.width.get().max(1) as f32 / scale,
+            self.height.get().max(1) as f32 / scale,
+        )
     }
 
     fn toggle_zoom(&mut self, scale: f32) {
@@ -138,15 +141,22 @@ impl ImagePreview {
         match &self.copy {
             CopySource::Encoded(image) => cx.write_to_clipboard(ClipboardItem::new_image(image)),
             CopySource::Rgba(rgba) => {
-                let Some(buffer) = ::image::RgbaImage::from_raw(self.width.get(), self.height.get(), rgba.as_ref().clone())
-                else {
+                let Some(buffer) = ::image::RgbaImage::from_raw(
+                    self.width.get(),
+                    self.height.get(),
+                    rgba.as_ref().clone(),
+                ) else {
                     return;
                 };
                 let mut png = std::io::Cursor::new(Vec::new());
-                if buffer.write_to(&mut png, ::image::ImageFormat::Png).is_err() {
+                if buffer
+                    .write_to(&mut png, ::image::ImageFormat::Png)
+                    .is_err()
+                {
                     return;
                 }
-                let image = gpui_kit::Image::from_bytes(gpui_kit::ImageFormat::Png, png.into_inner());
+                let image =
+                    gpui_kit::Image::from_bytes(gpui_kit::ImageFormat::Png, png.into_inner());
                 cx.write_to_clipboard(ClipboardItem::new_image(&image));
             }
         }
@@ -154,7 +164,12 @@ impl ImagePreview {
 }
 
 /// Where the picture goes inside `area`.
-fn picture_bounds(area: Bounds<Pixels>, image: (f32, f32), actual: bool, pan: Point<Pixels>) -> Bounds<Pixels> {
+fn picture_bounds(
+    area: Bounds<Pixels>,
+    image: (f32, f32),
+    actual: bool,
+    pan: Point<Pixels>,
+) -> Bounds<Pixels> {
     let factor = if actual {
         1.
     } else {
@@ -163,7 +178,10 @@ fn picture_bounds(area: Bounds<Pixels>, image: (f32, f32), actual: bool, pan: Po
     };
     let drawn = size(px(image.0 * factor), px(image.1 * factor));
     let center = area.center() + if actual { pan } else { Point::default() };
-    Bounds::new(point(center.x - drawn.width / 2., center.y - drawn.height / 2.), drawn)
+    Bounds::new(
+        point(center.x - drawn.width / 2., center.y - drawn.height / 2.),
+        drawn,
+    )
 }
 
 /// Reaches the host's preview.
@@ -203,7 +221,11 @@ pub(crate) fn render<V: 'static>(
     .right(MARGIN)
     .bottom(TOOLBAR);
 
-    let zoom_label = if actual { "Fit to window" } else { "Zoom to 100%" };
+    let zoom_label = if actual {
+        "Fit to window"
+    } else {
+        "Zoom to 100%"
+    };
     let mut toolbar = div()
         .absolute()
         .bottom(px(16.))
@@ -212,23 +234,41 @@ pub(crate) fn render<V: 'static>(
         .flex()
         .justify_center()
         .gap(px(8.))
-        .child(button("preview-zoom", zoom_label, p, cx, move |v, window, cx| {
-            if let Some(preview) = get(v) {
-                preview.toggle_zoom(window.scale_factor());
-                cx.notify();
-            }
-        }))
-        .child(button("preview-copy", "Copy image", p, cx, move |v, _, cx| {
-            if let Some(preview) = get(v) {
-                preview.copy(cx);
-            }
-        }));
+        .child(button(
+            "preview-zoom",
+            zoom_label,
+            p,
+            cx,
+            move |v, window, cx| {
+                if let Some(preview) = get(v) {
+                    preview.toggle_zoom(window.scale_factor());
+                    cx.notify();
+                }
+            },
+        ))
+        .child(button(
+            "preview-copy",
+            "Copy image",
+            p,
+            cx,
+            move |v, _, cx| {
+                if let Some(preview) = get(v) {
+                    preview.copy(cx);
+                }
+            },
+        ));
     if preview.path.is_some() {
-        toolbar = toolbar.child(button("preview-open", "Open file", p, cx, move |v, _, cx| {
-            if let Some(path) = get(v).and_then(|pv| pv.path.clone()) {
-                cx.open_with_system(&path);
-            }
-        }));
+        toolbar = toolbar.child(button(
+            "preview-open",
+            "Open file",
+            p,
+            cx,
+            move |v, _, cx| {
+                if let Some(path) = get(v).and_then(|pv| pv.path.clone()) {
+                    cx.open_with_system(&path);
+                }
+            },
+        ));
     }
 
     let overlay = div()
@@ -300,13 +340,13 @@ pub(crate) fn render<V: 'static>(
         }))
         .child(picture)
         .child(toolbar)
-        .child(
-            div()
-                .absolute()
-                .top(px(12.))
-                .right(px(16.))
-                .child(button("preview-close", "\u{2715}", p, cx, move |v, _, cx| close(v, cx))),
-        );
+        .child(div().absolute().top(px(12.)).right(px(16.)).child(button(
+            "preview-close",
+            "\u{2715}",
+            p,
+            cx,
+            move |v, _, cx| close(v, cx),
+        )));
 
     deferred(anchored().position(point(px(0.), px(0.))).child(overlay))
         .with_priority(10)

@@ -257,7 +257,10 @@ impl ChatSession {
                         self.streaming = None;
                     }
                     for block in blocks {
-                        let Block::ToolUse { id, name, input, .. } = block else {
+                        let Block::ToolUse {
+                            id, name, input, ..
+                        } = block
+                        else {
                             continue;
                         };
                         self.running.retain(|(r, _)| r != id);
@@ -312,7 +315,12 @@ impl ChatSession {
                 }
             }
             Event::PromptDone { id, .. } => {
-                let done: Vec<Prompt> = self.prompts.iter().filter(|p| p.id == *id).cloned().collect();
+                let done: Vec<Prompt> = self
+                    .prompts
+                    .iter()
+                    .filter(|p| p.id == *id)
+                    .cloned()
+                    .collect();
                 self.prompts.retain(|p| p.id != *id);
                 self.settle(done, now);
             }
@@ -506,7 +514,10 @@ impl ChatSession {
                 .map(|q| q.at)
                 .collect()
         };
-        let items: Vec<Queued> = ready.iter().filter_map(|&at| self.cancel_queued(at)).collect();
+        let items: Vec<Queued> = ready
+            .iter()
+            .filter_map(|&at| self.cancel_queued(at))
+            .collect();
         if self.phase == Phase::Idle && items.len() > 1 {
             let full = items
                 .iter()
@@ -683,7 +694,14 @@ pub fn tool_phrase(name: &str, input_json: &str) -> String {
 
 fn shell_label(input_json: &str) -> String {
     let input: Value = serde_json::from_str(input_json).unwrap_or(Value::Null);
-    let get = |k: &str| input.get(k).and_then(Value::as_str).unwrap_or("").trim().to_owned();
+    let get = |k: &str| {
+        input
+            .get(k)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_owned()
+    };
     let description = get("description");
     if !description.is_empty() {
         return description;
@@ -817,7 +835,15 @@ mod tests {
     fn prompts_make_it_wait_and_settle() {
         let mut s = chat();
         s.apply(&msg(1, state(State::Working)), 0);
-        s.apply(&msg(2, Event::Prompt { prompt: prompt("p1") }), 0);
+        s.apply(
+            &msg(
+                2,
+                Event::Prompt {
+                    prompt: prompt("p1"),
+                },
+            ),
+            0,
+        );
         assert!(s.is_waiting());
         assert_eq!(s.bar().label, "Needs you");
         assert_eq!(s.activity, "Waiting for you…");
@@ -882,7 +908,10 @@ mod tests {
 
     #[test]
     fn phrases() {
-        assert_eq!(tool_phrase("Read", r#"{"file_path":"C:\\x\\usage.rs"}"#), "Reading usage.rs…");
+        assert_eq!(
+            tool_phrase("Read", r#"{"file_path":"C:\\x\\usage.rs"}"#),
+            "Reading usage.rs…"
+        );
         assert_eq!(tool_phrase("Grep", "{}"), "Searching the code…");
         assert_eq!(
             tool_phrase("mcp__maomi-board__claim", "{}"),
@@ -902,7 +931,10 @@ mod tests {
             effort: Some("medium".into()),
         };
         let w = cache_change_warning(Some(&cached), &current, None, 500_000, true).unwrap();
-        assert!(w.text.starts_with("500k context will be re-sent at full price"));
+        assert!(
+            w.text
+                .starts_with("500k context will be re-sent at full price")
+        );
         assert_eq!(w.back_model.as_deref(), Some("claude-opus-5-5"));
         assert!(cache_change_warning(Some(&cached), &cached, None, 500_000, true).is_none());
         assert!(cache_change_warning(Some(&cached), &current, None, 500_000, false).is_none());

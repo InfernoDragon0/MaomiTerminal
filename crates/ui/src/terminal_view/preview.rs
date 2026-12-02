@@ -33,7 +33,11 @@ impl TerminalView {
         }
     }
 
-    pub(super) fn render_preview(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn render_preview(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let preview = self.preview.as_ref()?;
         Some(image_preview::render(
             preview,

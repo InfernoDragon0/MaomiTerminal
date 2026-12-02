@@ -331,7 +331,11 @@ pub fn recent_sessions(cwd: &str, max: usize) -> Vec<(String, u64, String)> {
 fn first_prompt(path: &Path) -> Option<String> {
     use std::io::BufRead as _;
     let file = File::open(path).ok()?;
-    for line in std::io::BufReader::new(file).lines().take(200).map_while(Result::ok) {
+    for line in std::io::BufReader::new(file)
+        .lines()
+        .take(200)
+        .map_while(Result::ok)
+    {
         let Ok(Value::Object(o)) = serde_json::from_str::<Value>(&line) else {
             continue;
         };
@@ -372,7 +376,10 @@ fn lines_backwards(file: &mut File, end: u64, max_scan: u64) -> Vec<(u64, String
         while let Some(nl) = buf[..cut].iter().rposition(|&b| b == b'\n') {
             let line = &buf[nl + 1..cut];
             if !line.iter().all(u8::is_ascii_whitespace) {
-                out.push((pos + nl as u64 + 1, String::from_utf8_lossy(line).into_owned()));
+                out.push((
+                    pos + nl as u64 + 1,
+                    String::from_utf8_lossy(line).into_owned(),
+                ));
             }
             cut = nl;
         }
@@ -682,7 +689,11 @@ fn classify(raw: &str, offset: u64, main_thread: bool, agent: Option<&str>) -> O
             return notice(&mut rec, n).then_some(rec);
         }
         "attachment" => {
-            let a = o.get("attachment").and_then(Value::as_object).cloned().unwrap_or_default();
+            let a = o
+                .get("attachment")
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_default();
             if str_of(&a, "type") == Some("queued_command") {
                 let t = prompt_text(a.get("prompt"));
                 let tt = t.trim_start();
@@ -694,10 +705,10 @@ fn classify(raw: &str, offset: u64, main_thread: bool, agent: Option<&str>) -> O
                     let n = agent_message_notice(&t);
                     return notice(&mut rec, Some(n)).then_some(rec);
                 }
-                let images = a
-                    .get("prompt")
-                    .and_then(Value::as_array)
-                    .is_some_and(|p| p.iter().any(|b| b.get("type").and_then(Value::as_str) == Some("image")));
+                let images = a.get("prompt").and_then(Value::as_array).is_some_and(|p| {
+                    p.iter()
+                        .any(|b| b.get("type").and_then(Value::as_str) == Some("image"))
+                });
                 if t.trim().is_empty() && !images {
                     return None;
                 }
@@ -774,14 +785,16 @@ fn classify(raw: &str, offset: u64, main_thread: bool, agent: Option<&str>) -> O
                 rec.kind = RecKind::Results;
                 return Some(rec);
             }
-            let shown = blocks.iter().any(|b| match b.get("type").and_then(Value::as_str) {
-                Some("text") => b
-                    .get("text")
-                    .and_then(Value::as_str)
-                    .is_some_and(|t| !t.trim().is_empty()),
-                Some("image") => true,
-                _ => false,
-            });
+            let shown = blocks
+                .iter()
+                .any(|b| match b.get("type").and_then(Value::as_str) {
+                    Some("text") => b
+                        .get("text")
+                        .and_then(Value::as_str)
+                        .is_some_and(|t| !t.trim().is_empty()),
+                    Some("image") => true,
+                    _ => false,
+                });
             shown.then_some(rec)
         }
         _ => None,
@@ -794,18 +807,20 @@ fn units_of(rec: &Rec, text_ids: &mut HashSet<String>) -> usize {
         RecKind::Results => 0,
         RecKind::Assistant => {
             let mut n = 0;
-            for b in content_of(&rec.o).and_then(Value::as_array).into_iter().flatten() {
+            for b in content_of(&rec.o)
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
                 match b.get("type").and_then(Value::as_str) {
-                    Some("text") => {
-                        match &rec.msg_id {
-                            Some(id) => {
-                                if text_ids.insert(id.clone()) {
-                                    n += 1;
-                                }
+                    Some("text") => match &rec.msg_id {
+                        Some(id) => {
+                            if text_ids.insert(id.clone()) {
+                                n += 1;
                             }
-                            None => n += 1,
                         }
-                    }
+                        None => n += 1,
+                    },
                     Some("thinking" | "redacted_thinking" | "tool_use") => n += 1,
                     _ => {}
                 }
@@ -978,6 +993,11 @@ fn input_summary(name: &str, input: &Obj) -> String {
         _ => None,
     };
     let text = text.unwrap_or_else(|| Value::Object(input.clone()).to_string());
+    // Board rows, card blocks and the Daydream card parse maomi-board inputs as JSON, which
+    // would not parse once clipped.
+    if name.contains("maomi-board__") {
+        return text;
+    }
     clip(&text, RESULT_PREVIEW_CHARS).0
 }
 
@@ -1021,8 +1041,16 @@ fn questions_of(input: &Obj) -> Vec<Question> {
 }
 
 fn tool_of(b: &Value, input_ref: Ref, prompt_ref: Ref) -> Tool {
-    let name = b.get("name").and_then(Value::as_str).unwrap_or("tool").to_owned();
-    let input = b.get("input").and_then(Value::as_object).cloned().unwrap_or_default();
+    let name = b
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or("tool")
+        .to_owned();
+    let input = b
+        .get("input")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
     let mut tool = Tool {
         id: b.get("id").and_then(Value::as_str).unwrap_or("").to_owned(),
         status: ToolStatus::Pending,
@@ -1069,16 +1097,24 @@ fn tool_of(b: &Value, input_ref: Ref, prompt_ref: Ref) -> Tool {
 fn apply_hints(tool: &mut Tool, model: &mut Option<String>, tur: Option<&Obj>, text: &str) {
     if !tool.questions.is_empty() {
         let parsed;
-        let answers: &Obj = match tur.and_then(|t| t.get("answers")).and_then(Value::as_object) {
+        let answers: &Obj = match tur
+            .and_then(|t| t.get("answers"))
+            .and_then(Value::as_object)
+        {
             Some(a) => a,
             None => {
                 parsed = parse_answers(text);
                 &parsed
             }
         };
-        let notes = tur.and_then(|t| t.get("annotations")).and_then(Value::as_object);
+        let notes = tur
+            .and_then(|t| t.get("annotations"))
+            .and_then(Value::as_object);
         for q in &mut tool.questions {
-            q.answer = answers.get(&q.question).and_then(Value::as_str).map(str::to_owned);
+            q.answer = answers
+                .get(&q.question)
+                .and_then(Value::as_str)
+                .map(str::to_owned);
             q.notes = notes
                 .and_then(|n| n.get(&q.question))
                 .and_then(|n| n.get("notes"))
@@ -1092,9 +1128,11 @@ fn apply_hints(tool: &mut Tool, model: &mut Option<String>, tur: Option<&Obj>, t
             .and_then(|t| str_of(t, "agentId"))
             .map(str::to_owned)
             .or_else(|| {
-                text.split("agentId: ")
-                    .nth(1)
-                    .map(|r| r.chars().take_while(|c| c.is_alphanumeric() || *c == '-' || *c == '_').collect())
+                text.split("agentId: ").nth(1).map(|r| {
+                    r.chars()
+                        .take_while(|c| c.is_alphanumeric() || *c == '-' || *c == '_')
+                        .collect()
+                })
             })
             .filter(|s: &String| !s.is_empty());
         if model.is_none() {
@@ -1114,7 +1152,12 @@ fn apply_hints(tool: &mut Tool, model: &mut Option<String>, tur: Option<&Obj>, t
             let hunks = tur.get("structuredPatch").and_then(Value::as_array);
             let (mut added, mut removed) = (0, 0);
             for h in hunks.into_iter().flatten() {
-                for l in h.get("lines").and_then(Value::as_array).into_iter().flatten() {
+                for l in h
+                    .get("lines")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                {
                     match l.as_str() {
                         Some(l) if l.starts_with('+') => added += 1,
                         Some(l) if l.starts_with('-') => removed += 1,
@@ -1139,7 +1182,10 @@ fn apply_hints(tool: &mut Tool, model: &mut Option<String>, tur: Option<&Obj>, t
             }
         }
         "Read" => {
-            tool.lines = tur.get("file").and_then(|f| f.get("numLines")).and_then(Value::as_u64);
+            tool.lines = tur
+                .get("file")
+                .and_then(|f| f.get("numLines"))
+                .and_then(Value::as_u64);
         }
         "Grep" => {
             tool.hits = ["numMatches", "numLines", "numFiles"]
@@ -1155,10 +1201,14 @@ fn parse_answers(text: &str) -> Obj {
     let mut rest = text;
     while let Some(start) = rest.find('"') {
         let after = &rest[start + 1..];
-        let Some(q_end) = after.find("\"=\"") else { break };
+        let Some(q_end) = after.find("\"=\"") else {
+            break;
+        };
         let q = &after[..q_end];
         let after_a = &after[q_end + 3..];
-        let Some(a_end) = after_a.find('"') else { break };
+        let Some(a_end) = after_a.find('"') else {
+            break;
+        };
         out.insert(q.to_owned(), Value::String(after_a[..a_end].to_owned()));
         rest = &after_a[a_end + 1..];
     }
@@ -1206,7 +1256,9 @@ fn build_entries(recs: Vec<Rec>) -> Vec<Entry> {
                             .and_then(|m| m.get("trigger"))
                             .and_then(Value::as_str)
                             .map(str::to_owned),
-                        pre_tokens: meta.and_then(|m| m.get("preTokens")).and_then(Value::as_u64),
+                        pre_tokens: meta
+                            .and_then(|m| m.get("preTokens"))
+                            .and_then(Value::as_u64),
                     },
                 });
                 compaction = Some(out.len() - 1);
@@ -1242,7 +1294,9 @@ fn build_entries(recs: Vec<Rec>) -> Vec<Entry> {
                 }
             }
             RecKind::Notice => {
-                let Some(n) = rec.notice.as_ref() else { continue };
+                let Some(n) = rec.notice.as_ref() else {
+                    continue;
+                };
                 let (text, truncated) = clip(&n.text, PREVIEW_CHARS);
                 out.push(Entry {
                     meta: base(0),
@@ -1257,9 +1311,11 @@ fn build_entries(recs: Vec<Rec>) -> Vec<Entry> {
             }
             RecKind::User => {
                 let body = rec.queued.as_ref().or(content);
-                let (text, truncated) =
-                    clip(command_text(&user_text(body)).trim(), PREVIEW_CHARS);
-                let images = body.and_then(Value::as_array).map(|b| images_of(b)).unwrap_or_default();
+                let (text, truncated) = clip(command_text(&user_text(body)).trim(), PREVIEW_CHARS);
+                let images = body
+                    .and_then(Value::as_array)
+                    .map(|b| images_of(b))
+                    .unwrap_or_default();
                 let r#ref = ((truncated || !images.is_empty()) && rec.queued.is_none())
                     .then(|| r(-1, Part::Content));
                 out.push(Entry {
@@ -1281,7 +1337,12 @@ fn build_entries(recs: Vec<Rec>) -> Vec<Entry> {
                     .map(str::to_owned);
                 let effort = str_of(o, "effort").map(str::to_owned);
                 let before = out.len();
-                for (i, b) in content.and_then(Value::as_array).into_iter().flatten().enumerate() {
+                for (i, b) in content
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .enumerate()
+                {
                     let i = i as i64;
                     match b.get("type").and_then(Value::as_str) {
                         Some("text") => {
@@ -1313,7 +1374,10 @@ fn build_entries(recs: Vec<Rec>) -> Vec<Entry> {
                         }
                         Some(kind @ ("thinking" | "redacted_thinking")) => {
                             let text = if kind == "thinking" {
-                                b.get("thinking").and_then(Value::as_str).unwrap_or("").trim()
+                                b.get("thinking")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("")
+                                    .trim()
                             } else {
                                 ""
                             };
@@ -1361,7 +1425,10 @@ fn build_entries(recs: Vec<Rec>) -> Vec<Entry> {
                     .and_then(|u| u.get("output_tokens"))
                     .and_then(Value::as_u64);
                 if let (Some(tokens), Some(id)) = (out_tokens, &rec.msg_id) {
-                    let first = first_by_msg.get(id).copied().or((before < out.len()).then_some(before));
+                    let first = first_by_msg
+                        .get(id)
+                        .copied()
+                        .or((before < out.len()).then_some(before));
                     if let Some(first) = first {
                         first_by_msg.insert(id.clone(), first);
                         let t = &mut out[first].meta.output_tokens;
@@ -1374,7 +1441,10 @@ fn build_entries(recs: Vec<Rec>) -> Vec<Entry> {
                     continue;
                 };
                 let only = rec.results.len() == 1;
-                let tur = o.get("toolUseResult").and_then(Value::as_object).filter(|_| only);
+                let tur = o
+                    .get("toolUseResult")
+                    .and_then(Value::as_object)
+                    .filter(|_| only);
                 for (i, b) in blocks.iter().enumerate() {
                     if b.get("type").and_then(Value::as_str) != Some("tool_result") {
                         continue;
@@ -1413,7 +1483,11 @@ fn build_entries(recs: Vec<Rec>) -> Vec<Entry> {
                     apply_hints(tool, &mut entry.meta.model, tur, &text);
                     // A Maomi safeguard that stopped the call writes its reason as the error.
                     if is_error
-                        && let Some(line) = text.trim_start().lines().next().filter(|l| l.starts_with("Maomi"))
+                        && let Some(line) = text
+                            .trim_start()
+                            .lines()
+                            .next()
+                            .filter(|l| l.starts_with("Maomi"))
                     {
                         let (text, truncated) = clip(line.trim(), PREVIEW_CHARS);
                         let mut meta = base(i as i64);
@@ -1460,13 +1534,15 @@ pub fn read_block(file: &Path, r: &Ref) -> Result<Block, String> {
     }
     if r.offset > 0 {
         let mut prev = [0u8; 1];
-        f.seek(SeekFrom::Start(r.offset - 1)).map_err(|e| e.to_string())?;
+        f.seek(SeekFrom::Start(r.offset - 1))
+            .map_err(|e| e.to_string())?;
         f.read_exact(&mut prev).map_err(|e| e.to_string())?;
         if prev[0] != b'\n' {
             return Err("no transcript line starts at this offset".into());
         }
     }
-    f.seek(SeekFrom::Start(r.offset)).map_err(|e| e.to_string())?;
+    f.seek(SeekFrom::Start(r.offset))
+        .map_err(|e| e.to_string())?;
     let mut line = Vec::new();
     let mut buf = vec![0u8; CHUNK];
     loop {
@@ -1486,7 +1562,10 @@ pub fn read_block(file: &Path, r: &Ref) -> Result<Block, String> {
     let Ok(Value::Object(o)) = serde_json::from_slice::<Value>(&line) else {
         return Err("transcript line does not parse".into());
     };
-    if r.uuid.as_deref().is_some_and(|u| str_of(&o, "uuid") != Some(u)) {
+    if r.uuid
+        .as_deref()
+        .is_some_and(|u| str_of(&o, "uuid") != Some(u))
+    {
         return Err("transcript line changed".into());
     }
     let content = content_of(&o);
@@ -1506,7 +1585,8 @@ pub fn read_block(file: &Path, r: &Ref) -> Result<Block, String> {
         .ok_or("no such block")?;
         match (r.part, b.get("type").and_then(Value::as_str)) {
             (Part::Input, Some("tool_use")) => {
-                serde_json::to_string_pretty(b.get("input").unwrap_or(&Value::Null)).unwrap_or_default()
+                serde_json::to_string_pretty(b.get("input").unwrap_or(&Value::Null))
+                    .unwrap_or_default()
             }
             (Part::Prompt, Some("tool_use")) => b
                 .get("input")
@@ -1515,10 +1595,16 @@ pub fn read_block(file: &Path, r: &Ref) -> Result<Block, String> {
                 .ok_or("tool call has no prompt")?
                 .to_owned(),
             (Part::Input | Part::Prompt, _) => return Err("block is not a tool call".into()),
-            (Part::Content, Some("text")) => b.get("text").and_then(Value::as_str).unwrap_or("").to_owned(),
-            (Part::Content, Some("thinking")) => {
-                b.get("thinking").and_then(Value::as_str).unwrap_or("").to_owned()
-            }
+            (Part::Content, Some("text")) => b
+                .get("text")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned(),
+            (Part::Content, Some("thinking")) => b
+                .get("thinking")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned(),
             (Part::Content, Some("redacted_thinking")) => String::new(),
             (Part::Content, Some("tool_result")) => result_text(b.get("content")).0,
             _ => return Err("block has no text".into()),
@@ -1668,7 +1754,15 @@ mod tests {
             .collect();
         assert_eq!(
             kinds,
-            ["user", "thinking", "assistant", "tool", "subagent", "notice", "compaction"]
+            [
+                "user",
+                "thinking",
+                "assistant",
+                "tool",
+                "subagent",
+                "notice",
+                "compaction"
+            ]
         );
         assert_eq!(page.prev_cursor, None);
         let Kind::Tool(read) = &page.entries[3].kind else {
@@ -1677,7 +1771,10 @@ mod tests {
         assert_eq!(read.status, ToolStatus::Ok);
         assert_eq!(read.lines, Some(212));
         assert_eq!(read.path.as_deref(), Some("C:\\p\\view.rs"));
-        assert_eq!(page.entries[1].meta.model.as_deref(), Some("claude-opus-5-5"));
+        assert_eq!(
+            page.entries[1].meta.model.as_deref(),
+            Some("claude-opus-5-5")
+        );
         assert_eq!(page.entries[1].meta.effort.as_deref(), Some("high"));
         assert_eq!(page.entries[1].meta.output_tokens, Some(40));
         let Kind::Tool(agent) = &page.entries[4].kind else {
@@ -1688,7 +1785,9 @@ mod tests {
         assert_eq!(sub.tokens, Some(31_700));
         assert_eq!(page.entries[4].meta.model.as_deref(), Some("sonnet"));
         let Kind::Compaction {
-            summary, pre_tokens, ..
+            summary,
+            pre_tokens,
+            ..
         } = &page.entries[6].kind
         else {
             panic!()
@@ -1726,13 +1825,30 @@ mod tests {
     }
 
     #[test]
+    fn board_inputs_stay_whole() {
+        let done: Vec<String> = (0..40)
+            .map(|i| format!("[added] item {i} with some longer text"))
+            .collect();
+        let name = "mcp__maomi-board__end_session";
+        let input = serde_json::json!({"plan": "p-1", "done": done});
+        let other = input_summary("mcp__x__y", input.as_object().unwrap());
+        let whole = input_summary(name, input.as_object().unwrap());
+        assert!(other.len() < whole.len());
+        let h = crate::board::handoff_call(name, &whole).unwrap();
+        assert_eq!(h.done.len(), 40);
+    }
+
+    #[test]
     fn slugs_and_commands() {
         assert_eq!(project_slug(r"f:\Code\my_app"), "f--Code-my-app");
         assert_eq!(
             command_text("<command-name>/model</command-name><command-args>opus</command-args>"),
             "/model opus"
         );
-        assert_eq!(local_output("<local-command-stdout>\u{1b}[1mhi\u{1b}[0m</local-command-stdout>"), "hi");
+        assert_eq!(
+            local_output("<local-command-stdout>\u{1b}[1mhi\u{1b}[0m</local-command-stdout>"),
+            "hi"
+        );
         assert!(transcript_path("/p", "../x").is_none());
     }
 }

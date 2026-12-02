@@ -17,7 +17,8 @@ mod snippets;
 
 pub use hosts::{ForwardKind, Host, HostAuth, Hosts, PortForward, RouteError};
 pub use layout::{
-    ClaudeLayout, DrawerLayout, Layout, PaneLayout, ShellLayout, TabLayout, WindowBounds, WindowLayout,
+    ClaudeLayout, DrawerLayout, Layout, PaneLayout, ShellLayout, TabLayout, WindowBounds,
+    WindowLayout,
 };
 pub use snippets::{Snippet, Snippets};
 

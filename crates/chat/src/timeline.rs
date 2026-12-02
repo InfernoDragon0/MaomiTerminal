@@ -65,9 +65,14 @@ pub fn merge_newest(current: Vec<Entry>, page: Vec<Entry>) -> (Vec<Entry>, bool)
         return (current, false);
     }
     let keys: HashSet<&str> = page.iter().map(|e| e.meta.key.as_str()).collect();
-    let tools: HashSet<&str> = page.iter().filter_map(tool_of).map(|t| t.id.as_str()).collect();
+    let tools: HashSet<&str> = page
+        .iter()
+        .filter_map(tool_of)
+        .map(|t| t.id.as_str())
+        .collect();
     let at = current.iter().position(|e| {
-        keys.contains(e.meta.key.as_str()) || tool_of(e).is_some_and(|t| tools.contains(t.id.as_str()))
+        keys.contains(e.meta.key.as_str())
+            || tool_of(e).is_some_and(|t| tools.contains(t.id.as_str()))
     });
     match at {
         None | Some(0) => (normalize(page), true),
@@ -117,8 +122,13 @@ pub fn board_mockup_id(name: &str, input: &str) -> Option<String> {
     let id = args.get(key).and_then(Value::as_str)?;
     let ok = !id.is_empty()
         && id.len() <= 64
-        && id.chars().next().is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
-        && id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+        && id
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+        && id
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
     ok.then(|| id.to_owned())
 }
 
@@ -130,14 +140,29 @@ fn stands_alone(name: &str, input: &str) -> bool {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TurnItem {
-    Thinking { entry: usize, secs: u64 },
-    Reply { entry: usize },
-    Tool { entry: usize },
+    Thinking {
+        entry: usize,
+        secs: u64,
+    },
+    Reply {
+        entry: usize,
+    },
+    Tool {
+        entry: usize,
+    },
     /// Consecutive plain tool calls.
-    Tools { entries: Vec<usize> },
-    Question { entry: usize },
-    Subagent { entry: usize },
-    Notice { entry: usize },
+    Tools {
+        entries: Vec<usize>,
+    },
+    Question {
+        entry: usize,
+    },
+    Subagent {
+        entry: usize,
+    },
+    Notice {
+        entry: usize,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -253,18 +278,19 @@ pub fn build(entries: &[Entry], local: &[LocalMessage], gaps: bool, now: u64) ->
     let mut cycle_turn: Option<usize> = None;
     let mut cycle_tokens: u64 = 0;
     let mut prev_at: u64 = 0;
-    let close_cycle = |rows: &mut Vec<Row>, cycle_turn: &mut Option<usize>, tokens: &mut u64, open: bool| {
-        if let Some(Row::Turn {
-            tokens: t, open: o, ..
-        }) = cycle_turn.and_then(|i| rows.get_mut(i))
-            && *tokens > 0
-        {
-            *t = Some(*tokens);
-            *o = open;
-        }
-        *cycle_turn = None;
-        *tokens = 0;
-    };
+    let close_cycle =
+        |rows: &mut Vec<Row>, cycle_turn: &mut Option<usize>, tokens: &mut u64, open: bool| {
+            if let Some(Row::Turn {
+                tokens: t, open: o, ..
+            }) = cycle_turn.and_then(|i| rows.get_mut(i))
+                && *tokens > 0
+            {
+                *t = Some(*tokens);
+                *o = open;
+            }
+            *cycle_turn = None;
+            *tokens = 0;
+        };
     for item in items {
         let (at, key) = match &item {
             Item::E(i) => (entries[*i].meta.at, entries[*i].meta.key.clone()),
@@ -352,8 +378,12 @@ pub fn build(entries: &[Entry], local: &[LocalMessage], gaps: bool, now: u64) ->
             effort.clone_from(&e.meta.effort);
         }
         match &e.kind {
-            Kind::Tool(tool) if tool.subagent.is_some() => items.push(TurnItem::Subagent { entry: i }),
-            Kind::Tool(tool) if !tool.questions.is_empty() => items.push(TurnItem::Question { entry: i }),
+            Kind::Tool(tool) if tool.subagent.is_some() => {
+                items.push(TurnItem::Subagent { entry: i })
+            }
+            Kind::Tool(tool) if !tool.questions.is_empty() => {
+                items.push(TurnItem::Question { entry: i })
+            }
             Kind::Tool(tool) => {
                 let mockup = stands_alone(&tool.name, &tool.input);
                 let last_plain = |idx: usize| {
@@ -363,7 +393,9 @@ pub fn build(entries: &[Entry], local: &[LocalMessage], gaps: bool, now: u64) ->
                     _ if mockup => items.push(TurnItem::Tool { entry: i }),
                     Some(TurnItem::Tools { entries: group }) => group.push(i),
                     Some(last @ TurnItem::Tool { .. }) => {
-                        let TurnItem::Tool { entry: prev } = *last else { unreachable!() };
+                        let TurnItem::Tool { entry: prev } = *last else {
+                            unreachable!()
+                        };
                         if last_plain(prev) {
                             *last = TurnItem::Tools {
                                 entries: vec![prev, i],
@@ -428,12 +460,16 @@ fn is_work(entries: &[Entry], it: &TurnItem) -> bool {
         TurnItem::Thinking { entry, .. } => {
             matches!(entries[*entry].kind, Kind::Thinking { empty: true, .. })
         }
-        TurnItem::Tool { entry } => tool_of(&entries[*entry])
-            .is_some_and(|t| !stands_alone(&t.name, &t.input)),
+        TurnItem::Tool { entry } => {
+            tool_of(&entries[*entry]).is_some_and(|t| !stands_alone(&t.name, &t.input))
+        }
         TurnItem::Tools { .. } => true,
         TurnItem::Notice { entry } => match &entries[*entry].kind {
             Kind::Notice {
-                source, level, text, ..
+                source,
+                level,
+                text,
+                ..
             } => is_quiet_hook_note(*source, *level, text),
             _ => false,
         },
@@ -454,8 +490,14 @@ pub fn turn_blocks(entries: &[Entry], items: &[TurnItem]) -> Vec<TurnBlock> {
                     _ => Vec::new(),
                 })
                 .collect();
-            let thoughts = run.iter().filter(|it| matches!(it, TurnItem::Thinking { .. })).count();
-            let hooks = run.iter().filter(|it| matches!(it, TurnItem::Notice { .. })).count();
+            let thoughts = run
+                .iter()
+                .filter(|it| matches!(it, TurnItem::Thinking { .. }))
+                .count();
+            let hooks = run
+                .iter()
+                .filter(|it| matches!(it, TurnItem::Notice { .. }))
+                .count();
             let key = format!("w:{}", first_key(entries, &run[0]));
             out.push(TurnBlock::Work {
                 key,
@@ -496,7 +538,8 @@ pub fn first_key(entries: &[Entry], it: &TurnItem) -> String {
 
 /// `3 thoughts · 6 tools · 1 hook note`.
 pub fn work_summary(thoughts: usize, tools: usize, hooks: usize) -> String {
-    let plural = |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+    let plural =
+        |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
     let mut parts = Vec::new();
     if thoughts > 0 {
         parts.push(plural(thoughts, "thought", "thoughts"));
@@ -645,13 +688,21 @@ mod tests {
         else {
             panic!()
         };
-        assert_eq!(items[0], TurnItem::Tools { entries: vec![1, 2] });
+        assert_eq!(
+            items[0],
+            TurnItem::Tools {
+                entries: vec![1, 2]
+            }
+        );
         assert_eq!(*tokens, Some(100));
         assert!(*open);
         assert_eq!(model.as_deref(), Some("claude-opus-5-5"));
         // One "Used 2 tools" group alone is not a Worked fold; a thought before it makes one.
         let blocks = turn_blocks(&entries, items);
-        assert!(matches!(&blocks[0], TurnBlock::Item(TurnItem::Tools { .. })));
+        assert!(matches!(
+            &blocks[0],
+            TurnBlock::Item(TurnItem::Tools { .. })
+        ));
         let with_thought = [TurnItem::Tool { entry: 1 }, items[0].clone()];
         let blocks = turn_blocks(&entries, &with_thought);
         assert!(matches!(&blocks[0], TurnBlock::Work { tools, .. } if tools.len() == 3));
@@ -679,17 +730,35 @@ mod tests {
         ];
         let rows = build(&entries, &local, false, 40_000);
         assert_eq!(rows.len(), 3);
-        assert!(matches!(&rows[1], Row::You { entry: None, via: Via::Chat, .. }));
-        assert!(matches!(&rows[2], Row::You { via: Via::Queued, .. }));
+        assert!(matches!(
+            &rows[1],
+            Row::You {
+                entry: None,
+                via: Via::Chat,
+                ..
+            }
+        ));
+        assert!(matches!(
+            &rows[2],
+            Row::You {
+                via: Via::Queued,
+                ..
+            }
+        ));
     }
 
     #[test]
     fn gaps_and_labels() {
         let entries = vec![user("u1", 1_000, "a"), user("u2", 1_000 + 12 * 60_000, "b")];
         let rows = build(&entries, &[], true, 2_000_000);
-        let gaps: Vec<&Row> = rows.iter().filter(|r| matches!(r, Row::Gap { .. })).collect();
+        let gaps: Vec<&Row> = rows
+            .iter()
+            .filter(|r| matches!(r, Row::Gap { .. }))
+            .collect();
         assert_eq!(gaps.len(), 2);
-        let Row::Gap { label, .. } = gaps[1] else { panic!() };
+        let Row::Gap { label, .. } = gaps[1] else {
+            panic!()
+        };
         assert!(label.starts_with("12 min later"));
         assert_eq!(work_summary(3, 6, 1), "3 thoughts · 6 tools · 1 hook note");
         assert_eq!(format_bytes(219_136), "214 KB");
@@ -716,7 +785,9 @@ mod tests {
         assert_eq!(
             items,
             &vec![
-                TurnItem::Tools { entries: vec![1, 2] },
+                TurnItem::Tools {
+                    entries: vec![1, 2]
+                },
                 TurnItem::Tool { entry: 3 },
                 TurnItem::Tool { entry: 4 },
             ]
@@ -728,8 +799,11 @@ mod tests {
     #[test]
     fn mockup_calls_and_merges() {
         assert_eq!(
-            board_mockup_id("mcp__maomi-board__board", r#"{"op":"mockup_save","args":{"id":"claude-tab"}}"#)
-                .as_deref(),
+            board_mockup_id(
+                "mcp__maomi-board__board",
+                r#"{"op":"mockup_save","args":{"id":"claude-tab"}}"#
+            )
+            .as_deref(),
             Some("claude-tab")
         );
         assert!(board_mockup_id("mcp__maomi-board__board", r#"{"op":"search"}"#).is_none());

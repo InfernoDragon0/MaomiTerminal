@@ -309,21 +309,21 @@ impl Pane {
                     event => pane.on_terminal_event(event, cx),
                 },
             ),
-            Body::Chat(chat) => {
-                cx.subscribe_in(chat, window, |_, chat, event: &ChatPanelEvent, _, cx| {
-                    match event {
-                        ChatPanelEvent::Changed => {
-                            cx.emit(PaneEvent::Changed);
-                            cx.notify();
-                        }
-                        ChatPanelEvent::OpenTerminal => {
-                            let dir = chat.read(cx).cwd().to_owned();
-                            cx.emit(PaneEvent::OpenTerminal(dir));
-                        }
-                        ChatPanelEvent::OpenLink(url) => cx.emit(PaneEvent::OpenDeepLink(url.clone())),
+            Body::Chat(chat) => cx.subscribe_in(
+                chat,
+                window,
+                |_, chat, event: &ChatPanelEvent, _, cx| match event {
+                    ChatPanelEvent::Changed => {
+                        cx.emit(PaneEvent::Changed);
+                        cx.notify();
                     }
-                })
-            }
+                    ChatPanelEvent::OpenTerminal => {
+                        let dir = chat.read(cx).cwd().to_owned();
+                        cx.emit(PaneEvent::OpenTerminal(dir));
+                    }
+                    ChatPanelEvent::OpenLink(url) => cx.emit(PaneEvent::OpenDeepLink(url.clone())),
+                },
+            ),
         }
     }
 
@@ -581,7 +581,9 @@ impl Pane {
         if let Body::Chat(chat) = &self.body {
             return chat.read(cx).title().unwrap_or("New chat").to_owned();
         }
-        self.title.clone().unwrap_or_else(|| self.shell_name.clone())
+        self.title
+            .clone()
+            .unwrap_or_else(|| self.shell_name.clone())
     }
 
     /// The running program set a title (OSC 0/2), or the chat has one.
@@ -597,7 +599,10 @@ impl Pane {
         if let Body::Chat(chat) = &self.body {
             return match chat.read(cx).title() {
                 Some(title) => format!("Claude \u{b7} {title}"),
-                None => format!("Claude {}", self.cwd.as_deref().map(display_path).unwrap_or_default()),
+                None => format!(
+                    "Claude {}",
+                    self.cwd.as_deref().map(display_path).unwrap_or_default()
+                ),
             };
         }
         match &self.title {
@@ -887,10 +892,15 @@ impl Render for Pane {
                         }),
                 )
                 .child(
-                    header_button("chat-chats", IconName::Menu, "Chats: new, switch, resume", p)
-                        .on_click(move |_, _, cx| {
-                            chat.update(cx, |c, cx| c.toggle_menu(Menu::Chats, cx));
-                        }),
+                    header_button(
+                        "chat-chats",
+                        IconName::Menu,
+                        "Chats: new, switch, resume",
+                        p,
+                    )
+                    .on_click(move |_, _, cx| {
+                        chat.update(cx, |c, cx| c.toggle_menu(Menu::Chats, cx));
+                    }),
                 )
             })
             // A detached window holds one pane, so splitting and detaching do not apply.

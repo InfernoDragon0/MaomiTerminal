@@ -134,7 +134,9 @@ impl Sidecar {
             .spawn(move || {
                 for line in BufReader::new(stdout).lines() {
                     let Ok(line) = line else { break };
-                    let Some(inner) = reader.upgrade() else { return };
+                    let Some(inner) = reader.upgrade() else {
+                        return;
+                    };
                     inner.on_line(&line);
                 }
                 if let Some(inner) = reader.upgrade() {
@@ -298,7 +300,11 @@ pub fn find_claude(configured: Option<&Path>) -> Option<PathBuf> {
     if let Some(path) = configured.filter(|p| p.is_file()) {
         return Some(path.to_owned());
     }
-    let exe = if cfg!(windows) { "claude.exe" } else { "claude" };
+    let exe = if cfg!(windows) {
+        "claude.exe"
+    } else {
+        "claude"
+    };
     if let Some(path) = find_on_path(exe) {
         return Some(path);
     }
@@ -341,7 +347,11 @@ mod tests {
             seq: 1,
             event: Event::Unknown,
         };
-        routes.early.entry("c-1".into()).or_default().push(event.clone());
+        routes
+            .early
+            .entry("c-1".into())
+            .or_default()
+            .push(event.clone());
         let (tx, rx) = async_channel::unbounded();
         for e in routes.early.remove("c-1").unwrap_or_default() {
             tx.try_send(e).unwrap();
@@ -384,7 +394,10 @@ mod tests {
             if let Poll::Ready(out) = f.as_mut().poll(&mut cx) {
                 return out;
             }
-            assert!(std::time::Instant::now() < deadline, "sidecar did not answer");
+            assert!(
+                std::time::Instant::now() < deadline,
+                "sidecar did not answer"
+            );
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
     }

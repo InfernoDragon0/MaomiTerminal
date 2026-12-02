@@ -37,16 +37,65 @@ pub fn open_file(path: &Path, line: Option<u32>, cx: &mut App) {
 pub fn is_network_path(path: &Path) -> bool {
     let text = path.as_os_str().to_string_lossy();
     let mut chars = text.chars();
-    matches!((chars.next(), chars.next()), (Some('\\' | '/'), Some('\\' | '/')))
+    matches!(
+        (chars.next(), chars.next()),
+        (Some('\\' | '/'), Some('\\' | '/'))
+    )
 }
 
 /// File types Windows runs (or follows) instead of showing when opened with the default app.
 const RUNNABLE: &[&str] = &[
-    "exe", "com", "bat", "cmd", "ps1", "psm1", "psd1", "vbs", "vbe", "js", "jse", "wsf", "wsh",
-    "hta", "msi", "msp", "mst", "scr", "pif", "lnk", "url", "cpl", "reg", "inf", "scf", "msc",
-    "application", "appref-ms", "jar", "py", "pyw", "sh", "chm", "library-ms", "search-ms",
-    "settingcontent-ms", "website", "gadget", "xll", "diagcab", "iqy", "ade", "adp", "appx",
-    "msix", "msixbundle", "appinstaller", "vhd", "vhdx", "iso", "img",
+    "exe",
+    "com",
+    "bat",
+    "cmd",
+    "ps1",
+    "psm1",
+    "psd1",
+    "vbs",
+    "vbe",
+    "js",
+    "jse",
+    "wsf",
+    "wsh",
+    "hta",
+    "msi",
+    "msp",
+    "mst",
+    "scr",
+    "pif",
+    "lnk",
+    "url",
+    "cpl",
+    "reg",
+    "inf",
+    "scf",
+    "msc",
+    "application",
+    "appref-ms",
+    "jar",
+    "py",
+    "pyw",
+    "sh",
+    "chm",
+    "library-ms",
+    "search-ms",
+    "settingcontent-ms",
+    "website",
+    "gadget",
+    "xll",
+    "diagcab",
+    "iqy",
+    "ade",
+    "adp",
+    "appx",
+    "msix",
+    "msixbundle",
+    "appinstaller",
+    "vhd",
+    "vhdx",
+    "iso",
+    "img",
 ];
 
 /// Whether opening `path` with the default app would run something: a [`RUNNABLE`] type, any
@@ -55,7 +104,10 @@ fn runs_when_opened(path: &Path) -> bool {
     if path.is_dir() {
         return false;
     }
-    let Some(ext) = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()) else {
+    let Some(ext) = path
+        .extension()
+        .map(|e| e.to_string_lossy().to_ascii_lowercase())
+    else {
         return true;
     };
     if RUNNABLE.contains(&ext.as_str()) {
@@ -136,7 +188,11 @@ fn split_words(command: &str) -> Vec<String> {
 
 /// A program on `PATH`; on Windows editors install `.cmd` launchers (`code.cmd`).
 fn find_program(name: &str) -> Option<PathBuf> {
-    let exts: &[&str] = if cfg!(windows) { &[".cmd", ".exe"] } else { &[""] };
+    let exts: &[&str] = if cfg!(windows) {
+        &[".cmd", ".exe"]
+    } else {
+        &[""]
+    };
     maomi_git::detect::absolute_path_dirs(std::env::var_os("PATH"))
         .into_iter()
         .flat_map(|dir| exts.iter().map(move |ext| dir.join(format!("{name}{ext}"))))
@@ -178,7 +234,13 @@ mod tests {
 
     #[test]
     fn network_paths_are_spotted() {
-        for p in [r"\\server\share\a.png", "//server/share/a.png", r"\\?\UNC\s\x", r"\\.\pipe\x", r"/\s\x"] {
+        for p in [
+            r"\\server\share\a.png",
+            "//server/share/a.png",
+            r"\\?\UNC\s\x",
+            r"\\.\pipe\x",
+            r"/\s\x",
+        ] {
             assert!(is_network_path(Path::new(p)), "{p}");
         }
         for p in [r"C:\p\a.rs", "/p/a.rs", "src/a.rs", r"\p\a.rs"] {
@@ -188,7 +250,13 @@ mod tests {
 
     #[test]
     fn runnable_types_are_not_opened() {
-        for p in ["/p/x.bat", "/p/x.LNK", "/p/x.ps1", "/p/x.url", "/p/Makefile"] {
+        for p in [
+            "/p/x.bat",
+            "/p/x.LNK",
+            "/p/x.ps1",
+            "/p/x.url",
+            "/p/Makefile",
+        ] {
             assert!(runs_when_opened(Path::new(p)), "{p}");
         }
         for p in ["/p/a.rs", "/p/notes.md", "/p/shot.png"] {
@@ -218,7 +286,10 @@ mod tests {
             none,
         )
         .unwrap();
-        assert_eq!(argv, [r"C:\Program Files\Ed\ed.exe", "--line", "7", "/p/a.rs"]);
+        assert_eq!(
+            argv,
+            [r"C:\Program Files\Ed\ed.exe", "--line", "7", "/p/a.rs"]
+        );
     }
 
     #[test]

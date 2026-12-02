@@ -52,7 +52,13 @@ pub struct ChatBoard {
 }
 
 fn within(dir: &Path, root: &Path) -> bool {
-    let norm = |p: &Path| p.display().to_string().replace('\\', "/").trim_end_matches('/').to_lowercase();
+    let norm = |p: &Path| {
+        p.display()
+            .to_string()
+            .replace('\\', "/")
+            .trim_end_matches('/')
+            .to_lowercase()
+    };
     let (d, r) = (norm(dir), norm(root));
     d == r || d.starts_with(&format!("{r}/"))
 }
@@ -100,7 +106,10 @@ pub fn load(cwd: &Path, session_id: Option<&str>) -> Option<ChatBoard> {
                 .iter()
                 .any(|c| c.assignees.iter().any(|a| a == sid))
         });
-        let plan_log = s.path.with_file_name(format!("{}.d", s.id)).join("log.json");
+        let plan_log = s
+            .path
+            .with_file_name(format!("{}.d", s.id))
+            .join("log.json");
         decisions.extend(read_log(&plan_log, Some(&s.id)));
         if (s.status == PlanStatus::Active || held) && plans.len() < MAX_PLANS {
             plans.push(plan);
@@ -130,7 +139,12 @@ impl ChatBoard {
             .iter()
             .find(|p| p.id == id)
             .map(|p| p.title.as_str())
-            .or_else(|| self.summaries.iter().find(|s| s.id == id).map(|s| s.title.as_str()))
+            .or_else(|| {
+                self.summaries
+                    .iter()
+                    .find(|s| s.id == id)
+                    .map(|s| s.title.as_str())
+            })
     }
 
     /// A card or plan title by id (the loadout's Board rows).
@@ -291,7 +305,9 @@ pub fn board_row(name: &str, input: &str, board: Option<&ChatBoard>) -> Option<B
     let parsed: Value = serde_json::from_str(input).unwrap_or(Value::Null);
     let mut a = parsed.clone();
     if op == "board" {
-        op = Some(s(&parsed, "op")).filter(|o| !o.is_empty()).unwrap_or_else(|| "board".into());
+        op = Some(s(&parsed, "op"))
+            .filter(|o| !o.is_empty())
+            .unwrap_or_else(|| "board".into());
         a = parsed.get("args").cloned().unwrap_or(Value::Null);
     }
     if let Some(id) = crate::timeline::board_mockup_id(name, input) {
@@ -341,10 +357,12 @@ pub fn board_row(name: &str, input: &str, board: Option<&ChatBoard>) -> Option<B
         ),
         "update_task" => {
             let task = match a.get("task") {
-                Some(Value::Number(n)) => n
-                    .as_u64()
-                    .and_then(|n| hit.and_then(|(_, c)| c.tasks.get((n as usize).saturating_sub(1)))),
-                Some(Value::String(id)) => hit.and_then(|(_, c)| c.tasks.iter().find(|t| t.id == *id)),
+                Some(Value::Number(n)) => n.as_u64().and_then(|n| {
+                    hit.and_then(|(_, c)| c.tasks.get((n as usize).saturating_sub(1)))
+                }),
+                Some(Value::String(id)) => {
+                    hit.and_then(|(_, c)| c.tasks.iter().find(|t| t.id == *id))
+                }
                 _ => None,
             };
             let what = clip(
@@ -358,11 +376,19 @@ pub fn board_row(name: &str, input: &str, board: Option<&ChatBoard>) -> Option<B
             }
         }
         "add_note" => {
-            let first = s(&a, "text").lines().next().unwrap_or("").replace(['*', '_', '`'], "");
+            let first = s(&a, "text")
+                .lines()
+                .next()
+                .unwrap_or("")
+                .replace(['*', '_', '`'], "");
             let phase = s(&a, "phase");
             row(
                 format!("Note: {}", clip(&first, 80)),
-                if phase.is_empty() { "note".into() } else { phase },
+                if phase.is_empty() {
+                    "note".into()
+                } else {
+                    phase
+                },
             )
         }
         "request_review" => BoardRow {
@@ -376,11 +402,18 @@ pub fn board_row(name: &str, input: &str, board: Option<&ChatBoard>) -> Option<B
             mockup_id: None,
         },
         "complete_card" => row(format!("Completed {card_name}"), "done".into()),
-        "add_task" => row(format!("Added task: {}", clip(&s(&a, "text"), 80)), card_name),
+        "add_task" => row(
+            format!("Added task: {}", clip(&s(&a, "text"), 80)),
+            card_name,
+        ),
         "add_decision" => row(
             format!(
                 "{}: {}",
-                if s(&a, "kind") == "lesson" { "Lesson" } else { "Decision" },
+                if s(&a, "kind") == "lesson" {
+                    "Lesson"
+                } else {
+                    "Decision"
+                },
                 clip(&s(&a, "title"), 80)
             ),
             String::new(),
@@ -502,7 +535,10 @@ fn bullets(v: Option<&Value>) -> Vec<Bullet> {
 }
 
 fn objs(v: Option<&Value>) -> impl Iterator<Item = &Value> {
-    v.and_then(Value::as_array).into_iter().flatten().filter(|x| x.is_object())
+    v.and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|x| x.is_object())
 }
 
 fn opt(v: &Value, k: &str) -> Option<String> {
@@ -516,7 +552,9 @@ pub fn handoff_call(name: &str, input: &str) -> Option<HandoffCall> {
     }
     let a: Value = serde_json::from_str(input).unwrap_or(Value::Null);
     let dd = a.get("daydream").filter(|d| d.is_object());
-    let summary = dd.map(|d| s(d, "summary").trim().to_owned()).unwrap_or_default();
+    let summary = dd
+        .map(|d| s(d, "summary").trim().to_owned())
+        .unwrap_or_default();
     let daydream = (!summary.is_empty()).then(|| {
         let dd = dd.unwrap_or(&Value::Null);
         Daydream {
@@ -621,7 +659,11 @@ pub fn card_block(board: Option<&ChatBoard>, card_id: &str) -> Option<CardBlock>
             .find(|t| !t.done)
             .filter(|_| card.column != Column::Done)
             .map(|t| clip(&t.text, 120)),
-        tasks: card.tasks.iter().map(|t| (clip(&t.text, 160), t.done)).collect(),
+        tasks: card
+            .tasks
+            .iter()
+            .map(|t| (clip(&t.text, 160), t.done))
+            .collect(),
         desc: clip(&desc, 400),
         column: card.column.clone(),
         card_type: card
@@ -694,7 +736,11 @@ impl RefMatcher {
             };
         };
         for plan in &board.plans {
-            let done = plan.cards.iter().filter(|c| c.column == Column::Done).count();
+            let done = plan
+                .cards
+                .iter()
+                .filter(|c| c.column == Column::Done)
+                .count();
             let n = plan.cards.len();
             by_key.insert(
                 plan.id.clone(),
@@ -722,21 +768,30 @@ impl RefMatcher {
             }
         }
         for s in &board.summaries {
-            by_key.entry(s.id.clone()).or_insert_with(|| RefTarget::Plan {
-                plan_id: s.id.clone(),
-                title: s.title.clone(),
-                sub: format!(
-                    "Plan · {} cards · {}% done",
-                    s.card_count,
-                    s.progress.round()
-                ),
-            });
+            by_key
+                .entry(s.id.clone())
+                .or_insert_with(|| RefTarget::Plan {
+                    plan_id: s.id.clone(),
+                    title: s.title.clone(),
+                    sub: format!(
+                        "Plan · {} cards · {}% done",
+                        s.card_count,
+                        s.progress.round()
+                    ),
+                });
         }
         for d in &board.decisions {
             if d.retired || by_key.contains_key(&d.id) {
                 continue;
             }
-            let mut sub = vec![if d.kind == "lesson" { "Lesson" } else { "Decision" }.to_owned()];
+            let mut sub = vec![
+                if d.kind == "lesson" {
+                    "Lesson"
+                } else {
+                    "Decision"
+                }
+                .to_owned(),
+            ];
             if d.draft {
                 sub.push("draft".into());
             }
@@ -744,7 +799,10 @@ impl RefMatcher {
                 sub.push(format!("superseded by {by}"));
             }
             if d.at > 0 {
-                sub.push(crate::format::when_text(d.at as u64, d.at as u64 + 86_400_000 * 8));
+                sub.push(crate::format::when_text(
+                    d.at as u64,
+                    d.at as u64 + 86_400_000 * 8,
+                ));
             }
             by_key.insert(
                 d.id.clone(),
@@ -904,7 +962,9 @@ pub fn session_reviews(board: Option<&ChatBoard>, session_id: Option<&str>) -> V
                     key,
                     title: page.title.clone(),
                     sub: format!("Mockup · v{} · for {}", page.version, card.title),
-                    target: ReviewTarget::Mockup { id: page.id.clone() },
+                    target: ReviewTarget::Mockup {
+                        id: page.id.clone(),
+                    },
                 });
             }
         }
@@ -914,7 +974,9 @@ pub fn session_reviews(board: Option<&ChatBoard>, session_id: Option<&str>) -> V
 
 /// Active plans under 100 %, most recently updated first: (id, title, progress 0–100).
 pub fn open_plans(board: Option<&ChatBoard>) -> Vec<(String, String, f64)> {
-    let Some(board) = board else { return Vec::new() };
+    let Some(board) = board else {
+        return Vec::new();
+    };
     let mut plans: Vec<&PlanSummary> = board
         .summaries
         .iter()
@@ -1031,7 +1093,10 @@ mod tests {
         let dd = h.daydream.unwrap();
         assert_eq!(dd.verdicts[0].into.as_deref(), Some("X1"));
         assert_eq!(dd.decisions, vec![(true, "Count the strip".to_owned())]);
-        assert_eq!(handoff_id_of("Handoff h-mx4abc saved"), Some("h-mx4abc".into()));
+        assert_eq!(
+            handoff_id_of("Handoff h-mx4abc saved"),
+            Some("h-mx4abc".into())
+        );
         let reviews = session_reviews(Some(&b), Some("sess-1"));
         assert_eq!(reviews[0].sub, "Card · in review · Claude tab");
     }
