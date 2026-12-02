@@ -120,6 +120,11 @@ pub struct ContextRow {
     pub text: String,
 }
 
+/// `33.5%`: one decimal, so a single turn's change shows.
+pub fn percent_text(percent: f64) -> String {
+    format!("{percent:.1}%")
+}
+
 pub fn context_row(c: Option<&ContextUsage>) -> Option<ContextRow> {
     let c = c?;
     Some(ContextRow {
@@ -284,6 +289,12 @@ mod tests {
         let ids: Vec<&str> = rows.iter().map(|r| r.id.as_str()).collect();
         assert_eq!(ids, ["five_hour", "model:Fable", "seven_day_opus"]);
         assert!(!rows[2].folded);
+    }
+
+    #[test]
+    fn percent_text_keeps_one_decimal() {
+        assert_eq!(percent_text(33.46), "33.5%");
+        assert_eq!(percent_text(3.0), "3.0%");
     }
 
     #[test]

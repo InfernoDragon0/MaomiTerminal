@@ -55,8 +55,14 @@ export interface ChatSdkQuery extends AsyncIterable<unknown> {
   }): Promise<unknown>;
 }
 
-/** The plan windows are read at most this often (each read asks claude.ai); the context fill after every turn. */
-export const CHAT_USAGE_MIN_INTERVAL_MS = 60_000;
+/**
+ * The plan windows are read at most this often (each read asks claude.ai), so a burst of short turns does not
+ * flood it; the context fill is read after every turn.
+ */
+export const CHAT_USAGE_MIN_INTERVAL_MS = 10_000;
+
+/** During a long agent turn (one turn can run many tool calls) usage is also refreshed at most this often. */
+export const CHAT_USAGE_LIVE_INTERVAL_MS = 5_000;
 
 /** The part of `@anthropic-ai/claude-agent-sdk` the host uses. */
 export interface ChatSdk {
@@ -167,6 +173,8 @@ interface Chat {
   prompts: Map<string, PendingPrompt>;
   /** When the plan windows were last read (0 = never). */
   usageAt: number;
+  /** When usage was last read for any reason, to throttle reads during a turn. */
+  liveAt: number;
   usageBusy: boolean;
   models?: Promise<ChatModelInfo[]>;
   commands?: Promise<ChatCommand[]>;
@@ -406,7 +414,7 @@ export class ChatHost {
         : Promise.resolve({ behavior: "deny", message: DENY_MESSAGE });
 
     const query = sdk.query({ prompt: input, options });
-    chat = { id, seq: 0, state: "starting", input, query, prompts: new Map(), usageAt: 0, usageBusy: false };
+    chat = { id, seq: 0, state: "starting", input, query, prompts: new Map(), usageAt: 0, liveAt: 0, usageBusy: false };
     this.chats.set(id, chat);
     this.setState(chat, "idle");
     void this.run(chat);
@@ -669,6 +677,10 @@ export class ChatHost {
         if (mapped.signal === "turn-end") {
           if (chat.state === "working") this.setState(chat, "idle");
           void this.refreshUsage(chat);
+        } else if (chat.state === "working" && (raw as { type?: unknown })?.type === "user") {
+          // A tool result came back mid-turn: the context grew, and the turn may go on for a long time.
+          const now = (this.options.now ?? Date.now)();
+          if (now - chat.liveAt >= CHAT_USAGE_LIVE_INTERVAL_MS) void this.refreshUsage(chat);
         }
       }
       this.finish(chat, "closed");
@@ -688,6 +700,7 @@ export class ChatHost {
   private async refreshUsage(chat: Chat): Promise<void> {
     if (chat.usageBusy) return;
     chat.usageBusy = true;
+    chat.liveAt = (this.options.now ?? Date.now)();
     const q = chat.query;
     const event: Extract<ChatEvent, { kind: "usage" }> = { kind: "usage" };
     try {

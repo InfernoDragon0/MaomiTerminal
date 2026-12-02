@@ -1116,7 +1116,7 @@ impl ChatPanel {
                     div()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(level_color(r.level, p))
-                        .child(r.percent.map_or("–".into(), |v| format!("{}%", v.round()))),
+                        .child(r.percent.map_or("–".into(), usage::percent_text)),
                 ),
             );
         }
@@ -1132,7 +1132,7 @@ impl ChatPanel {
                         div()
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(level_color(c.level, p))
-                            .child(format!("{}%", c.percent.round())),
+                            .child(usage::percent_text(c.percent)),
                     ),
             );
         } else {

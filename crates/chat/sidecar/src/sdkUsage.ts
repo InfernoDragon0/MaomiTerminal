@@ -33,7 +33,8 @@ function isoMs(v: unknown): number | undefined {
 }
 
 function windowOf(id: string, short: string, label: string, raw: Rec): ChatUsageWindow {
-  const w: ChatUsageWindow = { id, short, label, percent: percentOf(raw.utilization) };
+  // `utilization` is rounded to a whole percent, so one turn rarely moves it; the precise value does.
+  const w: ChatUsageWindow = { id, short, label, percent: percentOf(raw.utilization_precise) ?? percentOf(raw.utilization) };
   const at = isoMs(raw.resets_at);
   if (at !== undefined) w.resetsAt = at;
   return w;
@@ -68,8 +69,8 @@ export function mapContextUsage(raw: unknown): ChatContextUsage | undefined {
   const tokens = m.totalTokens;
   const max = m.maxTokens;
   if (typeof tokens !== "number" || typeof max !== "number" || !(max > 0)) return undefined;
-  const percent = typeof m.percentage === "number" ? m.percentage : Math.round((tokens / max) * 100);
-  return { tokens, maxTokens: max, percent: Math.max(0, percent) };
+  // `percentage` is rounded to a whole percent: on a 1M window it stays put for many turns.
+  return { tokens, maxTokens: max, percent: Math.max(0, (tokens / max) * 100) };
 }
 
 /**

@@ -330,8 +330,15 @@ impl ChatSession {
                 resets_at,
                 ..
             } => {
-                if let Some(w) = usage::rate_limit_window(window, *utilization, *resets_at) {
-                    let w = keep_known(w, self.windows.get(window));
+                if let Some(mut w) = usage::rate_limit_window(window, *utilization, *resets_at) {
+                    let prev = self.windows.get(window);
+                    // The event's share has two digits (0.33); keep the precise read it rounds to.
+                    if let (Some(new), Some(old)) = (w.percent, prev.and_then(|p| p.percent)) {
+                        if (new - old).abs() < 1.0 {
+                            w.percent = None;
+                        }
+                    }
+                    let w = keep_known(w, prev);
                     self.windows.insert(w.id.clone(), w);
                 }
             }

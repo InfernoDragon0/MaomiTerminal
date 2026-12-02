@@ -430,7 +430,7 @@ function isoMs(v) {
   return Number.isFinite(ms) ? ms : void 0;
 }
 function windowOf(id, short, label, raw) {
-  const w = { id, short, label, percent: percentOf(raw.utilization) };
+  const w = { id, short, label, percent: percentOf(raw.utilization_precise) ?? percentOf(raw.utilization) };
   const at = isoMs(raw.resets_at);
   if (at !== void 0) w.resetsAt = at;
   return w;
@@ -458,12 +458,12 @@ function mapContextUsage(raw) {
   const tokens = m.totalTokens;
   const max = m.maxTokens;
   if (typeof tokens !== "number" || typeof max !== "number" || !(max > 0)) return void 0;
-  const percent = typeof m.percentage === "number" ? m.percentage : Math.round(tokens / max * 100);
-  return { tokens, maxTokens: max, percent: Math.max(0, percent) };
+  return { tokens, maxTokens: max, percent: Math.max(0, tokens / max * 100) };
 }
 
 // src/chatHost.ts
-var CHAT_USAGE_MIN_INTERVAL_MS = 6e4;
+var CHAT_USAGE_MIN_INTERVAL_MS = 1e4;
+var CHAT_USAGE_LIVE_INTERVAL_MS = 5e3;
 var ChatError = class extends Error {
   constructor(code, message) {
     super(message);
@@ -704,7 +704,7 @@ var ChatHost = class {
     let chat;
     options.canUseTool = (toolName, toolInput, opts) => chat ? this.ask(chat, toolName, toolInput, opts) : Promise.resolve({ behavior: "deny", message: DENY_MESSAGE });
     const query = sdk.query({ prompt: input, options });
-    chat = { id, seq: 0, state: "starting", input, query, prompts: /* @__PURE__ */ new Map(), usageAt: 0, usageBusy: false };
+    chat = { id, seq: 0, state: "starting", input, query, prompts: /* @__PURE__ */ new Map(), usageAt: 0, liveAt: 0, usageBusy: false };
     this.chats.set(id, chat);
     this.setState(chat, "idle");
     void this.run(chat);
@@ -942,6 +942,9 @@ var ChatHost = class {
         if (mapped.signal === "turn-end") {
           if (chat.state === "working") this.setState(chat, "idle");
           void this.refreshUsage(chat);
+        } else if (chat.state === "working" && raw?.type === "user") {
+          const now = (this.options.now ?? Date.now)();
+          if (now - chat.liveAt >= CHAT_USAGE_LIVE_INTERVAL_MS) void this.refreshUsage(chat);
         }
       }
       this.finish(chat, "closed");
@@ -959,6 +962,7 @@ var ChatHost = class {
   async refreshUsage(chat) {
     if (chat.usageBusy) return;
     chat.usageBusy = true;
+    chat.liveAt = (this.options.now ?? Date.now)();
     const q = chat.query;
     const event = { kind: "usage" };
     try {

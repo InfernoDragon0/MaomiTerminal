@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ChatHost, type ChatSdkQuery } from "../src/chatHost.js";
+import { CHAT_USAGE_LIVE_INTERVAL_MS, CHAT_USAGE_MIN_INTERVAL_MS, ChatHost, type ChatSdkQuery } from "../src/chatHost.js";
 import type { ChatEventMessage } from "../src/chatTypes.js";
 import { mapContextUsage, mapUsageWindows, rateLimitWindow } from "../src/sdkUsage.js";
 
@@ -8,7 +8,7 @@ describe("mapUsageWindows", () => {
     const windows = mapUsageWindows({
       rate_limits_available: true,
       rate_limits: {
-        five_hour: { utilization: 42, resets_at: "2026-11-26T12:00:00Z" },
+        five_hour: { utilization: 42, utilization_precise: 41.6, resets_at: "2026-11-26T12:00:00Z" },
         seven_day: { utilization: 61, resets_at: null },
         seven_day_opus: null,
         seven_day_oauth_apps: { utilization: 3, resets_at: null },
@@ -23,7 +23,7 @@ describe("mapUsageWindows", () => {
         id: "five_hour",
         short: "5h",
         label: "5-hour",
-        percent: 42,
+        percent: 41.6,
         resetsAt: Date.parse("2026-11-26T12:00:00Z"),
       },
       { id: "seven_day", short: "7d", label: "7-day", percent: 61 },
@@ -47,11 +47,11 @@ describe("mapUsageWindows", () => {
 });
 
 describe("mapContextUsage / rateLimitWindow", () => {
-  it("reads the context fill", () => {
-    expect(mapContextUsage({ totalTokens: 310_000, maxTokens: 1_000_000, percentage: 31 })).toEqual({
-      tokens: 310_000,
+  it("reads the context fill from the token counts, since `percentage` is rounded", () => {
+    expect(mapContextUsage({ totalTokens: 314_000, maxTokens: 1_000_000, percentage: 31 })).toEqual({
+      tokens: 314_000,
       maxTokens: 1_000_000,
-      percent: 31,
+      percent: 31.4,
     });
     expect(mapContextUsage({ totalTokens: 5, maxTokens: 0 })).toBeUndefined();
   });
@@ -111,7 +111,7 @@ describe("ChatHost usage refresh", () => {
   const usageEvents = (posts: ChatEventMessage[]) =>
     posts.flatMap((p) => (p.event.kind === "usage" ? [p.event] : []));
 
-  it("pushes context and plan windows after a turn, and reads the windows at most once a minute", async () => {
+  it("pushes context and plan windows after a turn, and reads the windows at most once per interval", async () => {
     const clock = { now: 1_000_000 };
     let usageCalls = 0;
     const { host, posts, emit } = setup(
@@ -140,10 +140,31 @@ describe("ChatHost usage refresh", () => {
       windows: [{ id: "five_hour", short: "5h", label: "5-hour", percent: 5 }],
     });
     expect(ev[1]).toEqual({ kind: "usage", context: { tokens: 10, maxTokens: 100, percent: 10 } });
-    clock.now += 60_000;
+    clock.now += CHAT_USAGE_MIN_INTERVAL_MS;
     emit(result);
     await settle();
     expect(usageCalls).toBe(2);
+  });
+
+  it("refreshes the context during a long turn when tool results come back, throttled", async () => {
+    const clock = { now: 1_000_000 };
+    let tokens = 10;
+    const { host, posts, emit } = setup(
+      { getContextUsage: async () => ({ totalTokens: (tokens += 10), maxTokens: 100 }) },
+      clock,
+    );
+    const { chatId } = await host.start({ cwd: "/w" });
+    await host.send(chatId, { text: "go" });
+    const toolResult = { type: "user", message: { role: "user", content: [] } };
+    emit(toolResult);
+    await settle();
+    emit(toolResult);
+    await settle();
+    expect(usageEvents(posts).map((e) => e.context?.tokens)).toEqual([20]);
+    clock.now += CHAT_USAGE_LIVE_INTERVAL_MS;
+    emit(toolResult);
+    await settle();
+    expect(usageEvents(posts).map((e) => e.context?.tokens)).toEqual([20, 30]);
   });
 
   it("keeps going when the SDK lacks the calls or they fail", async () => {
