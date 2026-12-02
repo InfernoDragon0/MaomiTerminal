@@ -20,7 +20,7 @@ use gpui_kit::{
 use maomi_config::{ClaudeLayout, PaneLayout, ShellLayout, TabLayout, WindowLayout};
 use maomi_term::{PtySession, SessionOptions, Shell, available_shells, default_shell};
 
-use super::agent;
+use super::agent::{self, AgentState};
 use super::board::{BoardPage, BoardPageEvent};
 use super::card_drawer::{CardDrawer, CloseDrawer};
 use super::drawer::{self, DragPreview};
@@ -1376,6 +1376,31 @@ impl Workspace {
             let on = i == self.active && !self.show_board && !self.show_mockups && !self.show_repo;
             let title: SharedString = tab.focused.read(cx).title(cx).into();
             let id = tab.id;
+            // The most urgent agent of the tab's panes: blocked on you, error, working, waiting.
+            let agent = tab
+                .tree
+                .leaves()
+                .into_iter()
+                .filter(|pane| !pane.read(cx).has_exited())
+                .filter_map(|pane| pane.read(cx).agent_status(cx))
+                .max_by_key(|a| match a.state {
+                    _ if a.pulses() => 3,
+                    AgentState::Error => 2,
+                    AgentState::Working => 1,
+                    _ => 0,
+                });
+            let dot = agent.as_ref().map(|a| {
+                let color = agent::color(a, p).to_hsla();
+                let dot = div().flex_none().size(px(7.)).rounded_full().bg(color);
+                if a.pulses() {
+                    dot.with_animation(("tab-pulse", id as usize), agent::pulse(), move |d, t| {
+                        d.bg(color.opacity(0.35 + 0.65 * t))
+                    })
+                    .into_any_element()
+                } else {
+                    dot.into_any_element()
+                }
+            });
             let (hover_bg, emph, x_hover) = (
                 p.surface_2.to_hsla(),
                 p.fg_emph.to_hsla(),
@@ -1425,6 +1450,7 @@ impl Workspace {
                         }
                     }),
                 )
+                .children(dot)
                 .child(
                     div()
                         .overflow_hidden()

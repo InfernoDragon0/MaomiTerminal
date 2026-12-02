@@ -95,11 +95,18 @@ enum Item {
     Live,
 }
 
-/// The question prompt's picks while the user answers.
+/// The docked prompt's picks and typed text while the user answers.
 #[derive(Default)]
 struct QuestionDraft {
+    /// The prompt these belong to; another prompt starts a fresh draft.
+    prompt_id: String,
     /// Question index → picked labels.
     picked: HashMap<usize, Vec<String>>,
+    /// Question index → its "type your own answer" box.
+    typed: HashMap<usize, Entity<gpui_kit::component::input::InputState>>,
+    /// What to tell Claude instead, sent with Deny / Keep planning.
+    note: Option<Entity<gpui_kit::component::input::InputState>>,
+    subs: Vec<Subscription>,
 }
 
 pub struct ChatPanel {

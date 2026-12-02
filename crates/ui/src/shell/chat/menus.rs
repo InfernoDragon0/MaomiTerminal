@@ -308,7 +308,7 @@ impl ChatPanel {
         .with_jump_button_label("Jump to latest");
 
         let dock = self
-            .render_prompt(p, cx)
+            .render_prompt(p, window, cx)
             .or_else(|| self.render_setup(p, cx))
             .or_else(|| {
                 (self.session.phase == Phase::Error).then(|| self.stopped(p, cx).into_any_element())

@@ -4,18 +4,20 @@
 use std::collections::BTreeMap;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::text::TextView;
 use gpui_kit::component::{Disableable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, Context, FontWeight, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
+    AnyElement, AppContext as _, Context, Entity, FontWeight, Hsla, InteractiveElement as _,
+    IntoElement, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Window, div, px,
 };
 use maomi_chat::protocol::{Decision, Prompt, PromptAnswer, PromptKind};
 use maomi_chat::state::Phase;
 use maomi_chat::tool_view::{self, InputView};
 
-use super::{ChatPanel, ChatPanelEvent, Setup};
+use super::{ChatPanel, ChatPanelEvent, QuestionDraft, Setup};
 use crate::{Palette, TERMINAL_FAMILY};
 
 /// A docked callout: tinted border in its tone, a small caps kind, then `body`.
@@ -99,10 +101,18 @@ impl ChatPanel {
     pub(super) fn render_prompt(
         &mut self,
         p: &Palette,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let prompt = self.session.prompts.first()?.clone();
         let id = prompt.id.clone();
+        if self.question.prompt_id != id {
+            self.question = QuestionDraft {
+                prompt_id: id.clone(),
+                ..Default::default()
+            };
+        }
+        let note = self.note_box(window, cx);
         let el = match prompt.kind {
             PromptKind::Tool => match deletes(&prompt) {
                 Some(cmd) => callout("Delete", p.err.to_hsla(), p)
@@ -114,6 +124,7 @@ impl ChatPanel {
                         p,
                     ))
                     .child(pre(&cmd, p))
+                    .child(Input::new(&note).small())
                     .child(
                         buttons()
                             .child(
@@ -165,6 +176,7 @@ impl ChatPanel {
                         .child(title(heading, p))
                         .when(!what.is_empty(), |d| d.child(pre(&what, p)))
                         .child(why(reason.join(" · "), p))
+                        .child(Input::new(&note).small())
                         .child(
                             buttons()
                                 .child(Button::new("p-once").small().primary().label("Allow once").on_click(
@@ -202,6 +214,7 @@ impl ChatPanel {
                             .child(TextView::markdown("plan-md", plan)),
                     )
                 })
+                .child(Input::new(&note).small())
                 .child(
                     buttons()
                         .child(
@@ -229,35 +242,160 @@ impl ChatPanel {
                                 .small()
                                 .ghost()
                                 .label("Keep planning")
+                                .tooltip("Sends what you typed above as feedback on the plan")
                                 .on_click(cx.listener({
                                     let id = id.clone();
-                                    move |c, _, _, cx| c.decide(&id, Decision::Deny, cx)
+                                    move |c, _, _, cx| c.deny_with_note(&id, cx)
                                 })),
                         ),
                 ),
-            PromptKind::Question => self.question_prompt(&prompt, p, cx),
+            PromptKind::Question => self.question_prompt(&prompt, p, window, cx),
         };
         Some(el.into_any_element())
     }
 
     fn deny_button(&self, id: &str, cx: &mut Context<Self>) -> Button {
         let id = id.to_owned();
+        let label = if self.note_text(cx).is_some() {
+            "Deny and tell Claude"
+        } else {
+            "Deny"
+        };
         Button::new("p-deny")
             .small()
             .ghost()
-            .label("Deny")
-            .on_click(cx.listener(move |c, _, _, cx| c.decide(&id, Decision::Deny, cx)))
+            .label(label)
+            .on_click(cx.listener(move |c, _, _, cx| c.deny_with_note(&id, cx)))
+    }
+
+    /// The trimmed text of the "tell Claude instead" box, if any.
+    fn note_text(&self, cx: &Context<Self>) -> Option<String> {
+        let text = self.question.note.as_ref()?.read(cx).value().trim().to_owned();
+        (!text.is_empty()).then_some(text)
+    }
+
+    /// Denies `id`, telling Claude what was typed in the note box.
+    fn deny_with_note(&mut self, id: &str, cx: &mut Context<Self>) {
+        let message = self.note_text(cx);
+        self.answer(
+            id,
+            PromptAnswer {
+                decision: Decision::Deny,
+                message,
+                answers: None,
+            },
+            cx,
+        );
+    }
+
+    /// The "tell Claude what to do instead" box of the current prompt; Enter denies with it.
+    fn note_box(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
+        if let Some(note) = &self.question.note {
+            return note.clone();
+        }
+        let note = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Or tell Claude what to do instead\u{2026}")
+        });
+        self.question.subs.push(cx.subscribe_in(
+            &note,
+            window,
+            |c, _, event: &InputEvent, _, cx| match event {
+                InputEvent::PressEnter { .. } => {
+                    if c.note_text(cx).is_some() {
+                        let id = c.question.prompt_id.clone();
+                        c.deny_with_note(&id, cx);
+                    }
+                }
+                InputEvent::Change => cx.notify(),
+                _ => {}
+            },
+        ));
+        self.question.note = Some(note.clone());
+        note
+    }
+
+    /// Question `qi`'s own-answer box. Typing in it on a single-choice question drops the pick.
+    fn typed_box(
+        &mut self,
+        qi: usize,
+        multi: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<InputState> {
+        if let Some(input) = self.question.typed.get(&qi) {
+            return input.clone();
+        }
+        let input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Type something\u{2026}"));
+        self.question.subs.push(cx.subscribe_in(
+            &input,
+            window,
+            move |c, input, event: &InputEvent, _, cx| match event {
+                InputEvent::PressEnter { .. } => c.submit_question(cx),
+                InputEvent::Change => {
+                    if !multi && !input.read(cx).value().trim().is_empty() {
+                        c.question.picked.remove(&qi);
+                    }
+                    cx.notify();
+                }
+                _ => {}
+            },
+        ));
+        self.question.typed.insert(qi, input.clone());
+        input
+    }
+
+    /// Question `qi`'s answer: the picked labels, then the typed text.
+    fn question_answer(&self, qi: usize, cx: &Context<Self>) -> String {
+        let mut parts = self.question.picked.get(&qi).cloned().unwrap_or_default();
+        if let Some(input) = self.question.typed.get(&qi) {
+            let typed = input.read(cx).value().trim().to_owned();
+            if !typed.is_empty() {
+                parts.push(typed);
+            }
+        }
+        parts.join(", ")
+    }
+
+    /// Sends the answers of the current question prompt once every question has one.
+    fn submit_question(&mut self, cx: &mut Context<Self>) {
+        let Some(prompt) = self.session.prompts.first().cloned() else {
+            return;
+        };
+        if prompt.kind != PromptKind::Question || prompt.id != self.question.prompt_id {
+            return;
+        }
+        let answers: BTreeMap<String, String> = prompt
+            .questions
+            .iter()
+            .enumerate()
+            .map(|(i, q)| (q.question.clone(), self.question_answer(i, cx)))
+            .collect();
+        if answers.values().any(|a| a.is_empty()) {
+            return;
+        }
+        self.answer(
+            &prompt.id,
+            PromptAnswer {
+                decision: Decision::Answer,
+                message: None,
+                answers: Some(answers),
+            },
+            cx,
+        );
     }
 
     fn question_prompt(
         &mut self,
         prompt: &Prompt,
         p: &Palette,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui_kit::Div {
         let mut card = callout("Question", p.now.to_hsla(), p);
         for (qi, q) in prompt.questions.iter().enumerate() {
             let picked = self.question.picked.get(&qi).cloned().unwrap_or_default();
+            let typed = self.typed_box(qi, q.multi_select, window, cx);
             card = card.child(title(q.question.clone(), p)).child(
                 div()
                     .flex()
@@ -292,7 +430,7 @@ impl ChatPanel {
                                         .child(o.description.clone()),
                                 )
                             })
-                            .on_click(cx.listener(move |c, _, _, cx| {
+                            .on_click(cx.listener(move |c, _, window, cx| {
                                 let list = c.question.picked.entry(qi).or_default();
                                 if multi {
                                     if let Some(i) = list.iter().position(|l| *l == label) {
@@ -302,20 +440,18 @@ impl ChatPanel {
                                     }
                                 } else {
                                     *list = vec![label.clone()];
+                                    // A single answer: the pick replaces what was typed.
+                                    if let Some(input) = c.question.typed.get(&qi).cloned() {
+                                        input.update(cx, |i, cx| i.set_value("", window, cx));
+                                    }
                                 }
                                 cx.notify();
                             }))
                     })),
             );
+            card = card.child(Input::new(&typed).small());
         }
-        let id = prompt.id.clone();
-        let questions: Vec<String> = prompt
-            .questions
-            .iter()
-            .map(|q| q.question.clone())
-            .collect();
-        let ready = (0..questions.len())
-            .all(|i| self.question.picked.get(&i).is_some_and(|l| !l.is_empty()));
+        let ready = (0..prompt.questions.len()).all(|i| !self.question_answer(i, cx).is_empty());
         card.child(
             buttons()
                 .child(
@@ -324,32 +460,7 @@ impl ChatPanel {
                         .primary()
                         .label("Answer")
                         .disabled(!ready)
-                        .on_click(cx.listener(move |c, _, _, cx| {
-                            let answers: BTreeMap<String, String> = questions
-                                .iter()
-                                .enumerate()
-                                .map(|(i, q)| {
-                                    (
-                                        q.clone(),
-                                        c.question
-                                            .picked
-                                            .get(&i)
-                                            .cloned()
-                                            .unwrap_or_default()
-                                            .join(", "),
-                                    )
-                                })
-                                .collect();
-                            c.answer(
-                                &id,
-                                PromptAnswer {
-                                    decision: Decision::Answer,
-                                    message: None,
-                                    answers: Some(answers),
-                                },
-                                cx,
-                            );
-                        })),
+                        .on_click(cx.listener(|c, _, _, cx| c.submit_question(cx))),
                 )
                 .child(self.deny_button(&prompt.id, cx)),
         )
