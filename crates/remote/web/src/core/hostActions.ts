@@ -11,13 +11,21 @@ import type {
   ChatModelsCache,
   ChatPromptAnswer,
 } from "./chat/chatTypes.js";
-import type { FolderDir, FolderRoot, Panel } from "./remote.js";
+import type { FolderDir, FolderRoot, OpenPlan, Panel, PastSession } from "./remote.js";
 import type { TranscriptBlock, TranscriptPage, TranscriptPageRequest, TranscriptRef } from "./types.js";
 
 export interface HostActions {
   remotePanels(): Promise<Panel[]>;
   remoteFolders(path?: string): Promise<{ roots: FolderRoot[] } | FolderDir>;
   remoteOpenPanel(cwd: string): Promise<Panel>;
+  /** Closes the desktop tab; its Claude process ends. */
+  remoteClosePanel(chatId: string): Promise<void>;
+  /** The folder's past sessions, newest first. */
+  chatSessions(chatId: string): Promise<PastSession[]>;
+  /** Resumes a session of the folder, or starts a new chat without `sessionId`. */
+  chatSwitch(chatId: string, sessionId?: string): Promise<void>;
+  /** The folder's open board plans ("Where we left off"). */
+  chatPlans(chatId: string): Promise<OpenPlan[]>;
   /** Subscribes this socket to a panel; returns the pane's stable chat id. */
   chatStart(request: { panel: string }): Promise<{ chatId: string }>;
   chatClose(chatId: string): Promise<void>;

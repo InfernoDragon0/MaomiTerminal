@@ -45,6 +45,8 @@ import ChatModeIcon from "./ChatModeIcon.vue";
 import ChatMcpPanel from "./ChatMcpPanel.vue";
 import ChatModelPicker from "./ChatModelPicker.vue";
 import ChatPromptPanel from "./ChatPromptPanel.vue";
+import ChatPlansMenu from "./ChatPlansMenu.vue";
+import ChatSessionMenu from "./ChatSessionMenu.vue";
 import ChatShellStrip from "./ChatShellStrip.vue";
 import ChatSubagentStrip from "./ChatSubagentStrip.vue";
 import SubagentThread from "./SubagentThread.vue";
@@ -450,6 +452,7 @@ watch(
         <span class="sub">{{ barSub }}</span>
       </span>
       <span :class="['state', `state--${bar.tone}`]">{{ bar.label }}</span>
+      <ChatSessionMenu :chat-id="panel.chatId" @closed="emit('back')" />
     </header>
     <ChatSubagentStrip
       :subagents="subagents"
@@ -567,6 +570,9 @@ watch(
           @open="openPicker"
           @pick="pickModel"
         />
+      </template>
+      <template #extras>
+        <ChatPlansMenu :chat-id="panel.chatId" :disabled="blocked" @pick="composer?.restore($event)" />
       </template>
     </ChatComposer>
     <ChatUsageStrip v-if="started && s.state !== 'logged-out'" ref="usageStrip" v-bind="usage" />

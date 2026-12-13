@@ -48,6 +48,8 @@ const MAX_ANSWERS: usize = 8;
 const MAX_FILE_QUERY: usize = 200;
 const MAX_TRANSCRIPT_PAGE: u64 = 500;
 const PATH_MAX: usize = 4096;
+/// Past sessions `chatSessions` lists (as the desktop's chats menu); `chatSwitch` resumes only these.
+const MAX_SESSIONS: usize = 12;
 
 // ---- state ------------------------------------------------------------------------------------
 
@@ -341,6 +343,13 @@ fn phone_toast(message: String, cx: &mut App) {
     each_window(cx, move |window, cx| {
         window.push_notification(Notification::warning(message.clone()).title("Remote"), cx);
     });
+}
+
+/// A folder's last name, for toasts.
+fn folder_name(cwd: &str) -> String {
+    Path::new(cwd)
+        .file_name()
+        .map_or_else(|| cwd.to_owned(), |n| n.to_string_lossy().into_owned())
 }
 
 /// A paired device's name; its id when it is gone.
@@ -666,6 +675,14 @@ enum Command {
         answer: PromptAnswer,
     },
     Configure(Config),
+    /// Close the desktop tab (its Claude process ends).
+    ClosePanel,
+    /// The folder's past sessions.
+    Sessions,
+    /// New chat (None) or resume a session of the folder.
+    Switch(Option<String>),
+    /// The folder's open board plans.
+    Plans,
     /// A sidecar call on the pane's running chat: its name and the arguments after the chat id.
     Sidecar {
         name: &'static str,
@@ -745,9 +762,7 @@ fn run_command(
         Command::Answer { prompt_id, answer } => {
             let answered = chat.update(cx, |c, cx| c.remote_answer(&prompt_id, answer, cx));
             if answered.is_ok() {
-                let folder = Path::new(&facts.cwd)
-                    .file_name()
-                    .map_or_else(|| facts.cwd.clone(), |n| n.to_string_lossy().into_owned());
+                let folder = folder_name(&facts.cwd);
                 phone_toast(
                     format!("\u{201c}{device}\u{201d} answered a prompt in the Claude tab at {folder}."),
                     cx,
@@ -758,6 +773,91 @@ fn run_command(
         Command::Configure(config) => {
             chat.update(cx, |c, cx| c.remote_configure(config, cx));
             reply.send(Ok(Value::Null));
+        }
+        Command::ClosePanel => {
+            let id = chat.entity_id();
+            let open: Vec<(AnyWindowHandle, WeakEntity<Workspace>)> = cx
+                .try_global::<super::OpenWorkspaces>()
+                .map(|o| o.0.clone())
+                .unwrap_or_default();
+            let closed = open.into_iter().any(|(handle, ws)| {
+                let Some(ws) = ws.upgrade() else {
+                    return false;
+                };
+                handle
+                    .update(cx, |_, window, cx| {
+                        ws.update(cx, |ws, cx| ws.close_remote_chat(id, window, cx))
+                    })
+                    .unwrap_or(false)
+            });
+            if closed {
+                phone_toast(
+                    format!("\u{201c}{device}\u{201d} closed the Claude tab at {}.", folder_name(&facts.cwd)),
+                    cx,
+                );
+                reply.send(Ok(Value::Null));
+            } else {
+                reply.send(Err(ActionError::failed("The tab was not found.")));
+            }
+        }
+        Command::Sessions => {
+            let (cwd, current) = chat.read(cx).remote_session_facts();
+            let read = cx
+                .background_executor()
+                .spawn(async move { transcript::recent_sessions(&cwd, MAX_SESSIONS) });
+            cx.spawn(async move |_| {
+                let list: Vec<Value> = read
+                    .await
+                    .into_iter()
+                    .map(|(id, at, title)| {
+                        json!({"sessionId": id, "at": at, "title": title, "current": Some(&id) == current.as_ref()})
+                    })
+                    .collect();
+                reply.send(Ok(json!(list)));
+            })
+            .detach();
+        }
+        Command::Switch(resume) => {
+            let (cwd, _) = chat.read(cx).remote_session_facts();
+            let device = device.to_owned();
+            let folder = folder_name(&facts.cwd);
+            // Only a session of this folder may be resumed: the id is looked up in the folder's own list.
+            let known = {
+                let resume = resume.clone();
+                cx.background_executor().spawn(async move {
+                    resume.is_none_or(|id| {
+                        transcript::recent_sessions(&cwd, MAX_SESSIONS)
+                            .iter()
+                            .any(|(s, _, _)| *s == id)
+                    })
+                })
+            };
+            cx.spawn(async move |cx| {
+                if !known.await {
+                    return reply.send(Err(ActionError::bad_request(
+                        "sessionId is not a session of this folder",
+                    )));
+                }
+                let what = if resume.is_some() { "resumed a session" } else { "started a new chat" };
+                cx.update(|cx| {
+                    chat.update(cx, |c, cx| c.remote_switch(resume, cx));
+                    phone_toast(
+                        format!("\u{201c}{device}\u{201d} {what} in the Claude tab at {folder}."),
+                        cx,
+                    );
+                });
+                reply.send(Ok(Value::Null));
+            })
+            .detach();
+        }
+        Command::Plans => {
+            let plans: Vec<Value> = chat
+                .read(cx)
+                .remote_plans()
+                .into_iter()
+                .map(|(id, title, progress)| json!({"id": id, "title": title, "progress": progress}))
+                .collect();
+            reply.send(Ok(json!(plans)));
         }
         Command::Sidecar { name, args } => sidecar_call(name, args, &chat, reply, cx),
         Command::FindFiles(query) => {
@@ -905,7 +1005,7 @@ fn parse_command(name: &str, args: &[Value], facts: &Facts) -> Result<Command, A
     match name {
         "chatSend" | "chatInterrupt" | "chatAnswerPrompt" | "chatConfigure" | "chatModels"
         | "chatCommands" | "chatUsage" | "chatStopTask" | "chatBackgroundTask"
-        | "chatMcpStatus" => {
+        | "chatMcpStatus" | "remoteClosePanel" | "chatSessions" | "chatSwitch" | "chatPlans" => {
             if owner != Some(facts.chat_id.as_str()) {
                 return Err(ActionError::unknown_chat());
             }
@@ -939,6 +1039,14 @@ fn parse_command(name: &str, args: &[Value], facts: &Facts) -> Result<Command, A
             })
         }
         "chatConfigure" => parse_config(arg(1)).map(Command::Configure),
+        "remoteClosePanel" => Ok(Command::ClosePanel),
+        "chatSessions" => Ok(Command::Sessions),
+        "chatPlans" => Ok(Command::Plans),
+        "chatSwitch" => match arg(1) {
+            Value::Null => Ok(Command::Switch(None)),
+            Value::String(id) if is_safe_id(id) => Ok(Command::Switch(Some(id.clone()))),
+            _ => bad("sessionId must be a session id"),
+        },
         "chatModels" => sidecar("chatModels", vec![]),
         "chatCommands" => sidecar("chatCommands", vec![]),
         "chatUsage" => sidecar("chatUsage", vec![]),

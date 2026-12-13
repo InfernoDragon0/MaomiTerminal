@@ -5,7 +5,9 @@
 tsconfig path), so the copied imports stay unchanged. To re-sync, diff a file against its source and carry the change over.
 
 Own code (not from AgentSummary): `src/main.ts`, `src/App.vue`, `src/app.css`, `src/screens/*`, `src/remote/*`,
-`src/core/remote.ts`, `dev/mock-server.mjs`, the build config and the tests marked "own" below.
+`src/core/remote.ts`, `src/ui/components/ChatSessionMenu.vue` (new chat, resume, close tab),
+`src/ui/components/ChatPlansMenu.vue` (the "Where we left off" flag), `dev/mock-server.mjs`, the build config and
+the tests marked "own" below.
 
 ## `src/ui/components/` (from `shared/ui/src/components/`)
 

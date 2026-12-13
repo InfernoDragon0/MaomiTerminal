@@ -22,3 +22,20 @@ export interface FolderDir {
   parent?: string;
   dirs: string[];
 }
+
+/** One past Claude session of a pane's folder (`chatSessions`). */
+export interface PastSession {
+  sessionId: string;
+  /** Last activity, epoch ms. */
+  at: number;
+  title: string;
+  /** The session the pane runs now. */
+  current: boolean;
+}
+
+/** One open plan of the folder's Maomi board (`chatPlans`). */
+export interface OpenPlan {
+  id: string;
+  title: string;
+  progress: number;
+}

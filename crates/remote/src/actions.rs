@@ -54,6 +54,10 @@ pub const ACTIONS: &[(&str, usize, usize)] = &[
     ("chatFindFiles", 2, 2),
     ("getTranscriptPage", 2, 2),
     ("getTranscriptBlock", 2, 3),
+    ("remoteClosePanel", 1, 1),
+    ("chatSessions", 1, 1),
+    ("chatSwitch", 1, 2),
+    ("chatPlans", 1, 1),
 ];
 
 /// What the server does with a checked call.
@@ -136,7 +140,16 @@ pub fn check(name: &str, args: &Value, panels: &[Panel]) -> R<Checked> {
             chat_config(&a[1])?;
             app(Some(panel), a)
         }
-        "chatInterrupt" | "chatModels" | "chatCommands" | "chatUsage" | "chatMcpStatus" => {
+        // `chatSwitch`'s session id is checked against the folder's own sessions by the app.
+        "chatSwitch" => {
+            let panel = chat(&a[0], panels)?;
+            if let Some(v) = a.get(1) {
+                session_id(v, "sessionId")?;
+            }
+            app(Some(panel), a)
+        }
+        "chatInterrupt" | "chatModels" | "chatCommands" | "chatUsage" | "chatMcpStatus"
+        | "remoteClosePanel" | "chatSessions" | "chatPlans" => {
             let panel = chat(&a[0], panels)?;
             app(Some(panel), a)
         }
@@ -617,6 +630,20 @@ mod tests {
                 panel_id: "pane-1".into()
             }
         );
+    }
+
+    #[test]
+    fn tab_session_and_plan_calls_name_a_pane() {
+        for name in ["remoteClosePanel", "chatSessions", "chatPlans", "chatSwitch"] {
+            assert!(matches!(ok(name, json!([CHAT])), Checked::App { panel_id: Some(_), .. }), "{name}");
+            assert_eq!(err(name, json!(["c-ffffffffffff"])), "unknown-chat", "{name}");
+        }
+        assert!(matches!(
+            ok("chatSwitch", json!([CHAT, "0b4c1d2e-aaaa-bbbb-cccc-0123456789ab"])),
+            Checked::App { .. }
+        ));
+        assert_eq!(err("chatSwitch", json!([CHAT, "../x"])), "bad-request");
+        assert_eq!(err("remoteClosePanel", json!([CHAT, 1])), "bad-request");
     }
 
     #[test]

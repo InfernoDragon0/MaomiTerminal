@@ -64,6 +64,21 @@ impl ChatPanel {
         Ok(())
     }
 
+    /// The tab's folder and current session, for listing its past sessions.
+    pub(crate) fn remote_session_facts(&self) -> (String, Option<String>) {
+        (self.session.cwd.clone(), self.session.session_id.clone())
+    }
+
+    /// "New chat" (None) or "Resume" (a session of this folder, checked by the caller).
+    pub(crate) fn remote_switch(&mut self, resume: Option<String>, cx: &mut Context<Self>) {
+        self.switch_session(resume, cx);
+    }
+
+    /// The folder's open board plans: (id, title, progress), newest first.
+    pub(crate) fn remote_plans(&self) -> Vec<(String, String, f64)> {
+        maomi_chat::board::open_plans(self.board.as_deref())
+    }
+
     /// Model, effort and mode picks for this chat only: unlike the desktop's pickers they are not
     /// saved as the defaults of new chats, so a phone cannot weaken the desktop's permission mode.
     pub(crate) fn remote_configure(&mut self, config: Config, cx: &mut Context<Self>) {

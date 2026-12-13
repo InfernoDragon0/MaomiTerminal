@@ -529,6 +529,28 @@ impl Workspace {
             .and_then(|pane| pane.read(cx).chat().cloned())
     }
 
+    /// Remote control's "close tab": closes the pane holding `chat` (its Claude process ends with it). False when
+    /// this window does not hold it.
+    pub(super) fn close_remote_chat(
+        &mut self,
+        chat: gpui_kit::EntityId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let pane = self
+            .tabs
+            .iter()
+            .flat_map(|t| t.tree.leaves())
+            .find(|p| p.read(cx).chat().is_some_and(|c| c.entity_id() == chat));
+        match pane {
+            Some(pane) => {
+                self.close_pane(pane, true, window, cx);
+                true
+            }
+            None => false,
+        }
+    }
+
     fn active_tab(&self) -> Option<&Tab> {
         self.tabs.get(self.active)
     }
