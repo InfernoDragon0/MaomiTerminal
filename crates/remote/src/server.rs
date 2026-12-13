@@ -289,6 +289,26 @@ fn prune_devices(shared: &Shared) {
 async fn sync_listeners(shared: &Arc<Shared>, listeners: &mut Listeners) {
     let c = &shared.config;
     let wanted = wanted_addresses(c.interfaces, c.lan, c.loopback);
+    // A new Tailscale address means another tailnet or account (`tailscale switch`): the kept identities and the
+    // cert's name belong to the old one.
+    let tailscale_ips = |it: &mut dyn Iterator<Item = (std::net::Ipv4Addr, AddressKind)>| {
+        it.filter(|(_, k)| *k == AddressKind::Tailscale)
+            .map(|(ip, _)| ip)
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    let before = tailscale_ips(&mut listeners.iter().map(|(a, (k, _, _))| (*a.ip(), *k)));
+    let after = tailscale_ips(&mut wanted.iter().copied());
+    if !before.is_empty() && before != after {
+        tracing::info!("remote: the Tailscale address changed; asking Tailscale again");
+        shared.identity.forget();
+        if !matches!(shared.config.tls, TlsSource::Off) {
+            shared.lock().tls = None;
+            let shared = shared.clone();
+            tokio::spawn(async move {
+                refresh_cert(&shared).await;
+            });
+        }
+    }
     let domain = shared.lock().tls.as_ref().map(|t| t.domain.clone());
     let tls_for = |kind: AddressKind| domain.clone().filter(|_| shared.tailscale_like(kind));
     let mut changed = false;

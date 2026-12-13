@@ -93,6 +93,14 @@ impl Identity {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Drops every kept answer. Called when this PC's Tailscale address changes (another tailnet or account),
+    /// since its own user and its peers are different there.
+    pub fn forget(&self) {
+        let mut cache = self.cache();
+        cache.peers.clear();
+        cache.own_user = None;
+    }
+
     /// The last failure to ask tailscaled, if the latest lookup failed.
     pub fn problem(&self) -> Option<String> {
         self.cache().problem.clone()
