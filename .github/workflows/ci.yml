@@ -24,6 +24,23 @@ env:
   # Warnings are denied through clippy instead.
 
 jobs:
+  # crates/remote embeds the committed web/dist; fail when it differs from a fresh build of web/src.
+  # Uses the Node that ships on ubuntu-latest (vite 8 needs 20.19+ or 22.12+).
+  web:
+    name: remote web client (dist is current)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: npm --prefix crates/remote/web ci
+      - name: typecheck, unit tests, build dist
+        run: npm --prefix crates/remote/web test
+      - name: committed dist matches the build
+        run: |
+          git diff --exit-code -- crates/remote/web/dist
+          test -z "$(git status --porcelain -- crates/remote/web/dist)"
+
   check:
     name: check (${{ matrix.os }})
     strategy:

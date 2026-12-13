@@ -185,6 +185,7 @@ impl Pane {
         cx: &mut Context<Self>,
     ) -> Self {
         let chat = cx.new(|cx| ChatPanel::new(cwd.clone(), resume, window, cx));
+        super::remote::register(&chat, cx);
         let body = Body::Chat(chat);
         let subscription = Self::watch_body(&body, window, cx);
         Self {
@@ -309,21 +310,24 @@ impl Pane {
                     event => pane.on_terminal_event(event, cx),
                 },
             ),
-            Body::Chat(chat) => cx.subscribe_in(
-                chat,
-                window,
-                |_, chat, event: &ChatPanelEvent, _, cx| match event {
-                    ChatPanelEvent::Changed => {
-                        cx.emit(PaneEvent::Changed);
-                        cx.notify();
+            Body::Chat(chat) => {
+                cx.subscribe_in(chat, window, |pane, chat, event: &ChatPanelEvent, _, cx| {
+                    match event {
+                        ChatPanelEvent::Changed => {
+                            pane.sync_chat_dir(cx);
+                            cx.emit(PaneEvent::Changed);
+                            cx.notify();
+                        }
+                        ChatPanelEvent::OpenTerminal => {
+                            let dir = chat.read(cx).cwd().to_owned();
+                            cx.emit(PaneEvent::OpenTerminal(dir));
+                        }
+                        ChatPanelEvent::OpenLink(url) => {
+                            cx.emit(PaneEvent::OpenDeepLink(url.clone()))
+                        }
                     }
-                    ChatPanelEvent::OpenTerminal => {
-                        let dir = chat.read(cx).cwd().to_owned();
-                        cx.emit(PaneEvent::OpenTerminal(dir));
-                    }
-                    ChatPanelEvent::OpenLink(url) => cx.emit(PaneEvent::OpenDeepLink(url.clone())),
-                },
-            ),
+                })
+            }
         }
     }
 
@@ -476,6 +480,7 @@ impl Pane {
             |pane, _, event: &DrawerEvent, window, cx| pane.on_drawer_event(event, window, cx),
         );
         self.drawer = Some((drawer, events));
+        self.sync_chat_dir(cx);
     }
 
     fn on_drawer_event(
@@ -501,7 +506,28 @@ impl Pane {
                     terminal.read(cx).session().write(line);
                 }
             }
+            DrawerEvent::StartChat(dir) => {
+                if let Body::Chat(chat) = &self.body {
+                    let (chat, dir) = (chat.clone(), dir.clone());
+                    chat.update(cx, |chat, cx| chat.move_to(dir, cx));
+                    self.cwd = Some(chat.read(cx).cwd().to_owned());
+                    self.sync_chat_dir(cx);
+                    cx.emit(PaneEvent::Changed);
+                    cx.notify();
+                }
+            }
         }
+    }
+
+    /// Tells the drawer where the Claude chat runs while the chat can still move, so it can
+    /// offer "Start chat here" in other folders.
+    fn sync_chat_dir(&mut self, cx: &mut Context<Self>) {
+        let (Body::Chat(chat), Some((drawer, _))) = (&self.body, &self.drawer) else {
+            return;
+        };
+        let chat = chat.read(cx);
+        let dir = chat.is_clean().then(|| chat.cwd().to_owned());
+        drawer.update(cx, |drawer, cx| drawer.set_chat_dir(dir, cx));
     }
 
     /// Types `path` (quoted for the shell) and a space at the cursor, then focuses the terminal.

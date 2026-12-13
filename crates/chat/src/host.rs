@@ -13,7 +13,7 @@ use async_channel::{Receiver, Sender};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use crate::protocol::EventMessage;
+use crate::protocol::{EventMessage, RawEvent};
 
 /// The script's file name in the data folder.
 const SCRIPT_NAME: &str = "maomi-chat-host.mjs";
@@ -71,6 +71,24 @@ struct Inner {
     alive: AtomicBool,
     pending: Mutex<HashMap<u64, Sender<Reply>>>,
     chats: Mutex<Routes>,
+    taps: Mutex<Taps>,
+}
+
+/// Receivers of [`Sidecar::tap_raw`].
+#[derive(Default)]
+struct Taps(Vec<Sender<RawEvent>>);
+
+impl Taps {
+    /// Hands a `chatEvent` line to every tap; taps whose receiver is gone are dropped.
+    fn publish(&mut self, line: &Value) {
+        if self.0.is_empty() {
+            return;
+        }
+        let Some(raw) = RawEvent::from_line(line) else {
+            return;
+        };
+        self.0.retain(|tx| tx.try_send(raw.clone()).is_ok());
+    }
 }
 
 #[derive(Default)]
@@ -127,6 +145,7 @@ impl Sidecar {
             alive: AtomicBool::new(true),
             pending: Mutex::new(HashMap::new()),
             chats: Mutex::new(Routes::default()),
+            taps: Mutex::new(Taps::default()),
         });
         let reader = Arc::downgrade(&inner);
         std::thread::Builder::new()
@@ -183,6 +202,15 @@ impl Sidecar {
         rx
     }
 
+    /// Every `chatEvent` of every chat as raw JSON, from now on. Independent of
+    /// [`Sidecar::subscribe`]: the typed streams are unchanged. The channel is unbounded and
+    /// ends when the sidecar exits; drop the receiver to stop the tap.
+    pub fn tap_raw(&self) -> Receiver<RawEvent> {
+        let (tx, rx) = async_channel::unbounded();
+        lock(&self.inner.taps).0.push(tx);
+        rx
+    }
+
     /// Stops routing `chat_id`'s events (its tab closed).
     pub fn forget(&self, chat_id: &str) {
         let mut routes = lock(&self.inner.chats);
@@ -223,10 +251,13 @@ impl Inner {
                 };
                 _ = tx.try_send(reply);
             }
-            Some("chatEvent") => match serde_json::from_value::<EventMessage>(value) {
-                Ok(event) => self.route(event),
-                Err(err) => tracing::warn!(%err, "chat event did not parse"),
-            },
+            Some("chatEvent") => {
+                lock(&self.taps).publish(&value);
+                match serde_json::from_value::<EventMessage>(value) {
+                    Ok(event) => self.route(event),
+                    Err(err) => tracing::warn!(%err, "chat event did not parse"),
+                }
+            }
             Some("log") => {
                 let message = value.get("message").and_then(Value::as_str).unwrap_or("");
                 if value.get("level").and_then(Value::as_str) == Some("warn") {
@@ -262,6 +293,7 @@ impl Inner {
         }
         // Closing the senders ends each chat's event stream.
         lock(&self.chats).subscribed.clear();
+        lock(&self.taps).0.clear();
         tracing::warn!("chat sidecar exited");
     }
 }
@@ -357,6 +389,31 @@ mod tests {
             tx.try_send(e).unwrap();
         }
         assert_eq!(rx.try_recv().unwrap(), event);
+    }
+
+    #[test]
+    fn raw_tap_gets_the_full_event_and_typed_parsing_is_unchanged() {
+        let line = serde_json::json!({
+            "type": "chatEvent", "chatId": "c-9", "seq": 4,
+            "event": {"kind": "state", "state": "logged-out", "futureField": {"x": 1}}
+        });
+        let mut taps = Taps::default();
+        let (tx, rx) = async_channel::unbounded();
+        let (gone_tx, gone_rx) = async_channel::unbounded();
+        taps.0.push(tx);
+        taps.0.push(gone_tx);
+        drop(gone_rx);
+        taps.publish(&line);
+        assert_eq!(taps.0.len(), 1, "a tap without receiver is dropped");
+        let raw = rx.try_recv().unwrap();
+        assert_eq!((raw.chat_id.as_str(), raw.seq), ("c-9", 4));
+        assert_eq!(raw.event, line["event"]);
+        // A line without the fields is ignored.
+        taps.publish(&serde_json::json!({"type": "chatEvent"}));
+        assert!(rx.try_recv().is_err());
+        // The typed message still parses from the same line.
+        let typed: EventMessage = serde_json::from_value(line).unwrap();
+        assert_eq!(typed.seq, 4);
     }
 
     /// Starts the real sidecar when Node is installed (skipped otherwise) and checks a reply.

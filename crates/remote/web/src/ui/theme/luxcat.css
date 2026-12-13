@@ -1,0 +1,93 @@
+/*
+ * "Luxury cat" skin (desktop app): deep warm dark surfaces, gold trims and accents, jewel-tone secondaries
+ * with fixed meanings. Values are the approved v2 mockup palette (tools/ai-tasks/mockup/v2/index.html
+ * `[data-theme="luxcat"]`); everything not listed here (derived tokens, z-index scale, fonts, column colours)
+ * comes from tokens.css. Gold is for trims, fills, active states, chips and buttons — never large areas.
+ * Activate with <html data-mw-theme="luxcat">. Always dark: ignores data-mw-mode.
+ */
+[data-mw-theme="luxcat"] {
+  color-scheme: dark;
+
+  /* Surfaces */
+  --mw-bg: #0f0d0b;
+  --mw-panel: #1a1714;
+  --mw-panel2: #221e1a;
+  --mw-hover: #2b2620;
+
+  /* Lines: gold-tinted hairlines */
+  --mw-border: rgba(201, 162, 77, 0.13);
+  --mw-border-strong: rgba(201, 162, 77, 0.25);
+  --mw-border-trim: var(--mw-border-strong); /* gold trim */
+
+  /* Text */
+  --mw-fg: #a69d8f;
+  --mw-fg-emph: #d4c9b0; /* gold-tinted */
+  --mw-muted: #988f7f;
+  --mw-white: #f3ece0;
+
+  /* Accent (gold) */
+  --mw-accent: #c9a24d;
+  --mw-accent-soft: rgba(201, 162, 77, 0.14);
+  --mw-accent-fg: #1a1408;
+
+  /* Palette (jewel tones) */
+  --mw-c1: #6fa3d9; /* sapphire */
+  --mw-c2: #b07acc; /* plum */
+  --mw-c3: #d56e83; /* rose */
+  --mw-c4: #c47d4a; /* copper */
+  --mw-c5: #5fae8a; /* emerald */
+  --mw-aurora: linear-gradient(
+    90deg,
+    var(--mw-c3),
+    var(--mw-c4) 25%,
+    var(--mw-accent) 50%,
+    var(--mw-c5) 75%,
+    var(--mw-c1)
+  );
+  --mw-rb: var(--mw-c3), var(--mw-c4), var(--mw-accent), var(--mw-c5), var(--mw-c1), var(--mw-c2), var(--mw-c3);
+
+  /* Backdrop */
+  --mw-glow-a: rgba(201, 162, 77, 0.11);
+  --mw-glow-b: rgba(213, 110, 131, 0.08);
+  --mw-dot: rgba(201, 162, 77, 0.06);
+  --mw-nav-bg: rgba(15, 13, 11, 0.78);
+
+  /* Semantic */
+  --mw-ok: #85b276;
+  --mw-warn: #d9893f;
+  --mw-on-warn: #1d1407;
+  --mw-error: #dc6f5c;
+  --mw-now: #6fa3d9;
+  --mw-on-now: #121008;
+  --mw-on-ok: #121008;
+  --mw-on-error: #121008;
+
+  /* Models and agents */
+  --mw-model-fable: var(--mw-accent);
+  --mw-model-opus: var(--mw-c2);
+  --mw-model-sonnet: var(--mw-c1);
+  --mw-model-haiku: var(--mw-c5);
+  --mw-agent-claude: var(--mw-c4);
+  --mw-agent-codex: var(--mw-c5);
+
+  /* Meters: Session gold (default), Weekly copper, Weekly Fable plum */
+  --mw-meter-weekly: linear-gradient(
+    90deg,
+    var(--mw-copper),
+    color-mix(in srgb, var(--mw-copper) 72%, var(--mw-white))
+  );
+  --mw-meter-fable: linear-gradient(90deg, var(--mw-plum), color-mix(in srgb, var(--mw-plum) 72%, var(--mw-white)));
+  /* Context steps: the jewel tones */
+  --mw-ctx-1: #5fae8a;
+  --mw-ctx-2: #c9a24d;
+  --mw-ctx-3: #c47d4a;
+  --mw-ctx-4: #d56e83;
+
+  /* Plans board: shown plan in the list is bright gold, stands out against the gold-tinted text */
+  --mw-board-selected: var(--mw-accent-bright);
+
+  /* Elevation */
+  --mw-shade: #080604;
+  --mw-shadow: 0 1px 0 color-mix(in srgb, var(--mw-fg-emph) 4%, transparent) inset,
+    0 10px 30px -12px color-mix(in srgb, var(--mw-shade) 70%, transparent);
+}

@@ -185,6 +185,8 @@ pub enum Row {
         text: String,
         via: Via,
         entry: Option<usize>,
+        /// The paired phone that sent it, while this app run remembers (see [`LocalMessage::from`]).
+        from: Option<String>,
     },
     /// Claude's side between two prompts. The cycle's last turn carries its output tokens;
     /// `open` when no prompt follows yet.
@@ -248,11 +250,16 @@ pub fn gap_label(prev: u64, at: u64, now: u64) -> String {
 /// Builds the rows of a timeline (oldest first). Indexes in rows point into `entries`.
 pub fn build(entries: &[Entry], local: &[LocalMessage], gaps: bool, now: u64) -> Vec<Row> {
     let mut matched: HashSet<usize> = HashSet::new();
+    // Transcript prompts that came from a phone keep its name.
+    let mut phone: HashMap<usize, String> = HashMap::new();
     let mut loose: Vec<&LocalMessage> = Vec::new();
     for m in local.iter().filter(|m| !m.queued) {
         match (0..entries.len()).find(|&i| !matched.contains(&i) && matches_local(&entries[i], m)) {
             Some(i) => {
                 matched.insert(i);
+                if let Some(from) = &m.from {
+                    phone.insert(i, from.clone());
+                }
             }
             None => loose.push(m),
         }
@@ -316,6 +323,7 @@ pub fn build(entries: &[Entry], local: &[LocalMessage], gaps: bool, now: u64) ->
                     text: m.text.clone(),
                     via: Via::Chat,
                     entry: None,
+                    from: m.from.clone(),
                 });
                 continue;
             }
@@ -332,6 +340,7 @@ pub fn build(entries: &[Entry], local: &[LocalMessage], gaps: bool, now: u64) ->
                     text: text.clone(),
                     via: Via::Chat,
                     entry: Some(i),
+                    from: phone.get(&i).cloned(),
                 });
                 continue;
             }
@@ -427,6 +436,7 @@ pub fn build(entries: &[Entry], local: &[LocalMessage], gaps: bool, now: u64) ->
             text: m.text.clone(),
             via: Via::Queued,
             entry: None,
+            from: m.from.clone(),
         });
     }
     rows
@@ -716,20 +726,28 @@ mod tests {
                 at: 9_000,
                 text: "Add the strip".into(),
                 queued: false,
+                from: Some("iPhone".into()),
             },
             LocalMessage {
                 at: 20_000,
                 text: "not yet in the transcript".into(),
                 queued: false,
+                from: None,
             },
             LocalMessage {
                 at: 30_000,
                 text: "queued".into(),
                 queued: true,
+                from: None,
             },
         ];
         let rows = build(&entries, &local, false, 40_000);
         assert_eq!(rows.len(), 3);
+        // The phone's message keeps its mark once the transcript has it.
+        assert!(matches!(
+            &rows[0],
+            Row::You { entry: Some(0), from: Some(f), .. } if f == "iPhone"
+        ));
         assert!(matches!(
             &rows[1],
             Row::You {

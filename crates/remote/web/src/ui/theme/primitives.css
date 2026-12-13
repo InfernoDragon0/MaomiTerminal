@@ -1,0 +1,780 @@
+/*
+ * v2 primitives (mockup `tools/ai-tasks/mockup/v2`, Settings → Component gallery): buttons, chips, badges,
+ * switches, fields, segmented controls, the CustomSelect trigger + list, and themed scrollbars.
+ * Tokens only. Components: MwSwitch.vue, SegmentedControl.vue, CustomSelect.vue use these classes; plain
+ * markup can use them too (`<button class="mw-btn mw-btn--primary">`).
+ *
+ * Sizes: `.mw-btn` is the compact 26px button (the mockup's `.btn--sm`, what every view used so far);
+ * `.mw-btn--lg` is the mockup's 32px `.btn`.
+ */
+
+/* ---- Buttons ------------------------------------------------------------------------------------------ */
+.mw-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 26px;
+  padding: 0 10px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--mw-fg-emph);
+  background: var(--mw-panel2);
+  border: 1px solid var(--mw-border-strong);
+  border-radius: calc(var(--mw-radius-ctl) - 1px);
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background 0.15s,
+    border-color 0.15s,
+    box-shadow 0.2s;
+}
+.mw-btn:hover:not(:disabled) {
+  background: var(--mw-hover);
+}
+.mw-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.mw-btn--lg {
+  min-height: 32px;
+  padding: 0 14px;
+  font-size: 12.5px;
+  border-radius: var(--mw-radius-ctl);
+}
+.mw-btn--primary {
+  /* Tonal and flat: a soft accent fill, accent-tinted text and a thin accent edge. No inset highlight, glow or press-down. */
+  color: color-mix(in srgb, var(--mw-accent) 55%, var(--mw-fg-emph));
+  background: var(--mw-accent-soft);
+  border-color: color-mix(in srgb, var(--mw-accent) 38%, transparent);
+}
+.mw-btn--primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--mw-accent) 24%, transparent);
+  border-color: color-mix(in srgb, var(--mw-accent) 55%, transparent);
+}
+.mw-btn--quiet {
+  color: var(--mw-muted);
+  background: transparent;
+  border-color: transparent;
+  padding: 0 6px;
+}
+.mw-btn--quiet:hover:not(:disabled) {
+  color: var(--mw-fg-emph);
+  background: var(--mw-hover);
+}
+.mw-btn--danger {
+  color: var(--mw-error);
+  background: color-mix(in srgb, var(--mw-error) 10%, transparent);
+  border-color: color-mix(in srgb, var(--mw-error) 30%, transparent);
+}
+.mw-btn--danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--mw-error) 18%, transparent);
+}
+/* Status-coloured: set `--st` (fill) and `--st-fg` (text on it), or use a preset below. Solid but flat: the fixed
+   status fill keeps its "on" text colour (4.5:1, checked by contrast-check), with no inset highlight or glow. A
+   tonal wash would drop that pairing, and the answer buttons (`.mw-btn--opt`) already cover the soft look. */
+.mw-btn--st {
+  color: var(--st-fg, var(--mw-on-now));
+  background: var(--st, var(--mw-now));
+  border-color: transparent;
+}
+.mw-btn--st:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--st, var(--mw-now)) 85%, var(--mw-white));
+}
+.mw-btn--ok {
+  --st: var(--mw-ok);
+  --st-fg: var(--mw-on-ok);
+}
+.mw-btn--now {
+  --st: var(--mw-now);
+  --st-fg: var(--mw-on-now);
+}
+.mw-btn--warn {
+  --st: var(--mw-warn);
+  --st-fg: var(--mw-on-warn);
+}
+.mw-btn--ok,
+.mw-btn--now,
+.mw-btn--warn {
+  color: var(--st-fg);
+  background: var(--st);
+  border-color: transparent;
+}
+.mw-btn--ok:hover:not(:disabled),
+.mw-btn--now:hover:not(:disabled),
+.mw-btn--warn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--st) 85%, var(--mw-white));
+}
+/* An answer option tinted by its status (`--st`). */
+.mw-btn--opt {
+  color: var(--mw-fg-emph);
+  background: color-mix(in srgb, var(--st, var(--mw-now)) 14%, var(--mw-panel));
+  border-color: color-mix(in srgb, var(--st, var(--mw-now)) 40%, transparent);
+}
+.mw-btn--opt:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--st, var(--mw-now)) 24%, var(--mw-panel));
+}
+/* Special: rainbow edge. */
+.mw-btn--glow {
+  position: relative;
+  isolation: isolate;
+  background: var(--mw-panel);
+  border-color: transparent;
+}
+.mw-btn--glow::before,
+.mw-btn--glow::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  border-radius: inherit;
+}
+.mw-btn--glow::before {
+  inset: -1px;
+  background: var(--mw-aurora);
+}
+.mw-btn--glow::after {
+  inset: 0;
+  background: var(--mw-panel);
+}
+.mw-btn--glow:hover:not(:disabled)::after {
+  background: var(--mw-panel2);
+}
+/* Rainbow "do it all with an agent" action (mockup `.btn--aurora`): the aurora gradient as the border plus a soft
+   glow from the palette (a fixed glow per theme, like the mockup's --glow-a / --glow-b). At most one per view.
+   Its box-shadow already eases through `.mw-btn`'s transition, which reduced motion switches off. */
+.mw-btn--aurora {
+  --aurora-glow-a: color-mix(in srgb, var(--mw-c1) 24%, transparent);
+  --aurora-glow-b: color-mix(in srgb, var(--mw-c3) 14%, transparent);
+  gap: 6px;
+  background:
+    linear-gradient(var(--mw-panel2), var(--mw-panel2)) padding-box,
+    var(--mw-aurora) border-box;
+  border: 1.5px solid transparent;
+  box-shadow:
+    0 0 12px var(--aurora-glow-a),
+    0 0 20px var(--aurora-glow-b);
+}
+.mw-btn--aurora:hover:not(:disabled) {
+  background:
+    linear-gradient(var(--mw-hover), var(--mw-hover)) padding-box,
+    var(--mw-aurora) border-box;
+  box-shadow:
+    0 0 16px var(--aurora-glow-a),
+    0 0 28px var(--aurora-glow-b),
+    0 0 0 1px var(--aurora-glow-a);
+}
+.mw-btn--aurora .mw-spark {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+.mw-icon-btn {
+  width: 26px;
+  padding: 0;
+}
+.mw-btn--lg.mw-icon-btn {
+  width: 32px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .mw-btn {
+    transition: none;
+  }
+}
+
+/* ---- Chips and badges --------------------------------------------------------------------------------- */
+.mw-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 1px 8px;
+  font-size: 11px;
+  font-weight: 550;
+  line-height: 16px;
+  color: var(--mw-fg);
+  background: var(--mw-track);
+  /* v2 badge look: a soft wash, no visible border (kept transparent so a dashed or status ring can show). */
+  border: 1px solid transparent;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.mw-chip .dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+/* Tinted chips: `--cc` is the chip colour (model chips set it to a --mw-model-* token). */
+.mw-chip--tint,
+.mw-chip--ok,
+.mw-chip--warn,
+.mw-chip--now,
+.mw-chip--err {
+  color: var(--cc);
+  background: color-mix(in srgb, var(--cc) 12%, transparent);
+}
+.mw-chip--ok {
+  --cc: var(--mw-ok);
+}
+.mw-chip--warn {
+  --cc: var(--mw-warn);
+}
+.mw-chip--now {
+  --cc: var(--mw-now);
+}
+.mw-chip--err {
+  --cc: var(--mw-error);
+}
+.mw-chip--size {
+  padding: 0 7px;
+  font-family: var(--mw-font-mono);
+  font-weight: 700;
+}
+/* Count bubble: always a filled semantic colour with its "on" text colour. */
+.mw-badge {
+  display: inline-block;
+  min-width: 17px;
+  padding: 0 5px;
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 17px;
+  text-align: center;
+  color: var(--mw-on-warn);
+  background: var(--mw-warn);
+  border-radius: 999px;
+  font-variant-numeric: tabular-nums;
+}
+.mw-badge--now {
+  color: var(--mw-on-now);
+  background: var(--mw-now);
+}
+/* In review = waiting on you, the fixed warn orange. A tab can also carry a filled warn badge, so this one is an
+   outlined ring on a soft wash: same hue, a different shape. */
+.mw-badge--review {
+  /* Pure warn text on its own wash falls under 4.5:1 in Aurora light; a little fg-emph lifts it in every skin. */
+  color: color-mix(in srgb, var(--mw-warn) 75%, var(--mw-fg-emph));
+  background: color-mix(in srgb, var(--mw-warn) 16%, transparent);
+  box-shadow: inset 0 0 0 1.5px var(--mw-warn);
+}
+.mw-badge--ok {
+  color: var(--mw-on-ok);
+  background: var(--mw-ok);
+}
+.mw-badge--err {
+  color: var(--mw-on-error);
+  background: var(--mw-error);
+}
+
+/* ---- Switch (MwSwitch.vue: a <button role="switch">) -------------------------------------------------- */
+.mw-switch {
+  position: relative;
+  flex: none;
+  width: 34px;
+  height: 20px;
+  padding: 0;
+  background: var(--mw-track);
+  border: 1px solid var(--mw-border-strong);
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 0.2s;
+}
+.mw-switch::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--mw-muted);
+  transition:
+    transform 0.22s cubic-bezier(0.3, 0.9, 0.3, 1.2),
+    background 0.2s;
+}
+.mw-switch[aria-checked="true"] {
+  background: var(--mw-accent);
+  border-color: transparent;
+}
+.mw-switch[aria-checked="true"]::after {
+  transform: translateX(14px);
+  background: var(--mw-accent-fg);
+}
+.mw-switch:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.mw-switch:focus-visible {
+  outline: 2px solid var(--mw-focus);
+  outline-offset: 2px;
+}
+
+/* ---- Inputs and fields -------------------------------------------------------------------------------- */
+/* `.mw-input`: a bare input/textarea. `.mw-field`: a <label> wrapping an optional icon, an input and an
+   optional unit (`<em>`); it draws the box and the focus ring. */
+.mw-input,
+.mw-field {
+  font: inherit;
+  font-size: 12px;
+  color: var(--mw-fg-strong);
+  background: var(--mw-input-bg);
+  border: 1px solid var(--mw-border-strong);
+  border-radius: calc(var(--mw-radius-ctl) - 1px);
+  min-width: 0;
+  transition:
+    border-color 0.15s,
+    box-shadow 0.15s;
+}
+.mw-input {
+  padding: 4px 8px;
+}
+.mw-input:focus,
+.mw-field:focus-within {
+  outline: 0;
+  border-color: var(--mw-focus);
+  box-shadow: 0 0 0 3px var(--mw-accent-soft);
+}
+.mw-input[aria-invalid="true"],
+.mw-field.invalid,
+.mw-field:has(input[aria-invalid="true"]) {
+  border-color: var(--mw-error);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--mw-error) 14%, transparent);
+}
+.mw-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  padding: 0 10px;
+  color: var(--mw-muted);
+}
+.mw-field input {
+  flex: 1;
+  min-width: 0;
+  padding: 3px 0;
+  font: inherit;
+  color: var(--mw-fg-strong);
+  background: none;
+  border: 0;
+  outline: 0;
+}
+.mw-field em {
+  font-style: normal;
+  font-size: 11.5px;
+  color: var(--mw-muted);
+}
+.mw-field--num input {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.mw-field--mono input {
+  font-family: var(--mw-font-mono);
+}
+@media (prefers-reduced-motion: reduce) {
+  .mw-input,
+  .mw-field,
+  .mw-switch,
+  .mw-switch::after {
+    transition: none;
+  }
+}
+
+/* ---- Segmented control (SegmentedControl.vue) --------------------------------------------------------- */
+.mw-seg {
+  position: relative;
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  background: var(--mw-panel2);
+  border: 1px solid var(--mw-border);
+  border-radius: var(--mw-radius-ctl);
+}
+/* The sliding pill under the chosen option; SegmentedControl sets left/width from the option's box. */
+.mw-seg-ind {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: 0;
+  width: 0;
+  background: var(--mw-panel);
+  border-radius: calc(var(--mw-radius-ctl) - 3px);
+  box-shadow:
+    0 0 0 1px var(--mw-border-strong),
+    0 2px 8px -4px color-mix(in srgb, var(--mw-shade) 40%, transparent);
+  transition:
+    left 0.28s cubic-bezier(0.3, 0.9, 0.3, 1.1),
+    width 0.28s cubic-bezier(0.3, 0.9, 0.3, 1.1);
+}
+.mw-seg-ind.instant {
+  transition: none;
+}
+.mw-seg-opt {
+  position: relative;
+  z-index: var(--mw-z-base);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 11px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--mw-muted);
+  white-space: nowrap;
+  background: none;
+  border: 0;
+  border-radius: calc(var(--mw-radius-ctl) - 3px);
+  cursor: pointer;
+  transition: color 0.15s;
+}
+.mw-seg-opt:hover:not(:disabled),
+.mw-seg-opt[aria-checked="true"],
+.mw-seg-opt[aria-selected="true"] {
+  color: var(--mw-fg-emph);
+}
+.mw-seg-opt:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.mw-seg--xs {
+  padding: 2px;
+}
+.mw-seg--xs .mw-seg-ind {
+  top: 2px;
+  bottom: 2px;
+}
+.mw-seg--xs .mw-seg-opt {
+  padding: 1px 7px;
+  font-size: 10.5px;
+}
+[data-mw-mode="light"] .mw-seg-ind {
+  box-shadow:
+    0 0 0 1px var(--mw-border-strong),
+    var(--mw-lift);
+}
+@media (prefers-reduced-motion: reduce) {
+  .mw-seg-ind,
+  .mw-seg-opt {
+    transition: none;
+  }
+}
+
+/* ---- CustomSelect (trigger in place, list teleported to <body>) --------------------------------------- */
+.mw-cs {
+  position: relative;
+  display: inline-flex;
+  min-width: 0;
+  vertical-align: middle;
+}
+.mw-cs-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  min-height: 26px;
+  padding: 0 6px 0 9px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--mw-fg-emph);
+  text-align: left;
+  background: var(--mw-input-bg);
+  border: 1px solid var(--mw-border-strong);
+  border-radius: calc(var(--mw-radius-ctl) - 1px);
+  cursor: pointer;
+  transition:
+    border-color 0.15s,
+    box-shadow 0.15s;
+}
+.mw-cs-btn:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--mw-accent) 50%, var(--mw-border-strong));
+}
+.mw-cs-btn:focus-visible,
+.mw-cs.open .mw-cs-btn {
+  outline: 0;
+  border-color: var(--mw-focus);
+  box-shadow: 0 0 0 3px var(--mw-accent-soft);
+}
+.mw-cs-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.mw-cs-btn .v {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mw-cs-btn .v.placeholder {
+  color: var(--mw-muted);
+}
+.mw-cs-btn svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--mw-muted);
+  transition: transform 0.2s;
+}
+.mw-cs.open .mw-cs-btn svg {
+  transform: rotate(180deg);
+  color: var(--mw-accent);
+}
+.mw-cs-list {
+  position: fixed;
+  z-index: var(--mw-z-popover);
+  overflow-y: auto;
+  margin: 0;
+  padding: 5px;
+  list-style: none;
+  font-family: var(--mw-font);
+  font-size: var(--mw-font-size);
+  line-height: 1.5;
+  background: var(--mw-panel2);
+  border: 1px solid var(--mw-border-strong);
+  border-radius: var(--mw-radius-pop);
+  box-shadow: var(--mw-shadow-pop);
+  box-sizing: border-box;
+  transform-origin: top;
+  animation: mw-cs-in 0.18s cubic-bezier(0.2, 0.9, 0.3, 1.1);
+}
+.mw-cs-list.above {
+  transform-origin: bottom;
+}
+@keyframes mw-cs-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+}
+.mw-cs-opt {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  padding: 0 10px;
+  font-size: 12.5px;
+  color: var(--mw-fg);
+  white-space: nowrap;
+  border-radius: calc(var(--mw-radius-pop) - 4px);
+  cursor: pointer;
+}
+.mw-cs-opt .ck {
+  flex: none;
+  width: 14px;
+  color: var(--mw-accent);
+  visibility: hidden;
+}
+.mw-cs-opt .lbl {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mw-cs-badge {
+  flex: none;
+  margin-left: auto;
+  padding: 0 6px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--mw-accent);
+  border: 1px solid color-mix(in srgb, var(--mw-accent) 50%, transparent);
+  border-radius: var(--mw-radius-pill);
+}
+.mw-cs-opt[aria-selected="true"] {
+  color: var(--mw-fg-emph);
+  font-weight: 600;
+}
+.mw-cs-opt[aria-selected="true"] .ck {
+  visibility: visible;
+}
+.mw-cs-opt.active {
+  color: var(--mw-fg-emph);
+  background: var(--mw-accent-soft);
+}
+.mw-cs-opt[aria-disabled="true"] {
+  opacity: 0.5;
+  cursor: default;
+}
+.mw-cs-group {
+  padding: 8px 10px 3px;
+  font-size: 10.5px;
+  font-weight: 650;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  color: var(--mw-muted);
+  cursor: default;
+}
+.mw-cs-group:not(:first-child) {
+  margin-top: 4px;
+  padding-top: 9px;
+  border-top: 1px solid var(--mw-border);
+}
+/* An option set apart from the rest (e.g. "No project (global only)"). */
+.mw-cs-opt.sep {
+  margin-top: 4px;
+  padding-top: 4px;
+  color: var(--mw-muted);
+  font-style: italic;
+  border-top: 1px solid var(--mw-border);
+  border-radius: 0 0 calc(var(--mw-radius-pop) - 4px) calc(var(--mw-radius-pop) - 4px);
+}
+@media (prefers-reduced-motion: reduce) {
+  .mw-cs-btn,
+  .mw-cs-btn svg {
+    transition: none;
+  }
+  .mw-cs-list {
+    animation: none;
+  }
+}
+
+/* ---- Themed scrollbars (Chromium: VS Code webview, Electron) ------------------------------------------ */
+/* Global on purpose: the webview's own page scrollbar is the document's. No `scrollbar-color` here: in
+   Chromium it would switch these ::-webkit-scrollbar rules off. */
+::-webkit-scrollbar {
+  width: 12px;
+  height: 12px;
+}
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--mw-muted) 38%, transparent);
+  background-clip: padding-box;
+  border: 3px solid transparent;
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--mw-accent) 70%, transparent);
+  background-clip: padding-box;
+  border-width: 2px;
+}
+::-webkit-scrollbar-thumb:active {
+  background: var(--mw-accent);
+  background-clip: padding-box;
+  border-width: 2px;
+}
+
+/* ---- Scroll lock while a drawer or dialog is open (SideDrawer) ---------------------------------------- */
+html.mw-scroll-locked,
+html.mw-scroll-locked body {
+  overflow: hidden;
+}
+
+/* ---- Status boxes: callouts and tinted cards (design: "Flat callouts and tints, style B") --------------------- */
+/* Flat and neutral: a `--tint-base` fill (default panel2, set it to the surface one step below the box), no border.
+   `--st` is the status token (default "now"); it colours the header (`.mw-tint-hd` / StatusHead.vue), a ring or a
+   flowing edge, never the fill, so the meaning always comes with an icon and a word. `.mw-tint--whisper` mixes in
+   5% of `--st` to help scanning a long list. Never a coloured left stripe.
+   Variants: `.mw-tint--ring` (needs you) has a 1px status ring that breathes by opacity only, no outer glow
+   (`.mw-tint--glow` is the old name); `.mw-tint--flow` (working / held) has a 1px flowing border, neutral fill. */
+.mw-tint {
+  --st: var(--mw-now);
+  background: var(--tint-base, var(--mw-panel2));
+}
+.mw-tint--whisper {
+  background: color-mix(in srgb, var(--st) 5%, var(--tint-base, var(--mw-panel2)));
+}
+.mw-tint--ok {
+  --st: var(--mw-ok);
+}
+.mw-tint--now {
+  --st: var(--mw-now);
+}
+.mw-tint--warn {
+  --st: var(--mw-warn);
+}
+.mw-tint--error,
+.mw-tint--err {
+  --st: var(--mw-error);
+}
+/* Header line: status icon + status word in the status colour. */
+.mw-tint-hd {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 2px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--st);
+}
+.mw-tint-hd svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.mw-tint--ring,
+.mw-tint--glow {
+  position: relative;
+}
+.mw-tint--ring::after,
+.mw-tint--glow::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px var(--st);
+  opacity: 0.9;
+  animation: mw-tint-breathe 3.2s ease-in-out infinite;
+  pointer-events: none;
+}
+@keyframes mw-tint-breathe {
+  50% {
+    opacity: 0.35;
+  }
+}
+.mw-tint--flow {
+  border: 1px solid transparent;
+  background:
+    linear-gradient(var(--tint-base, var(--mw-panel2)), var(--tint-base, var(--mw-panel2))) padding-box,
+    linear-gradient(
+        90deg,
+        color-mix(in srgb, var(--st) 55%, var(--mw-border-strong)),
+        var(--st),
+        color-mix(in srgb, var(--st) 55%, var(--mw-border-strong)),
+        var(--st),
+        color-mix(in srgb, var(--st) 55%, var(--mw-border-strong))
+      )
+      border-box;
+  background-size:
+    100% 100%,
+    300% 100%;
+  animation: mw-tint-flow 10s linear infinite;
+}
+@keyframes mw-tint-flow {
+  to {
+    background-position:
+      0 0,
+      -300% 0;
+  }
+}
+/* Reduced motion keeps the ring / edge, still. */
+@media (prefers-reduced-motion: reduce) {
+  .mw-tint--ring::after,
+  .mw-tint--glow::after,
+  .mw-tint--flow {
+    animation: none;
+  }
+}
+/* Selected item in a list (rail, sidebar, picker): accent-soft fill + a thin accent ring, never a left bar. */
+.mw-sel,
+.mw-sel:hover {
+  background: var(--mw-accent-soft);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--mw-accent) 45%, transparent);
+}
+/* Rows that clip their own overflow: the ring sits inside the box instead. */
+.mw-sel--inset,
+.mw-sel--inset:hover {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--mw-accent) 45%, transparent);
+}
+/* Current / featured item: the aurora gradient as a 1px border (a second background layer in the border box).
+   `--ring-bg` is the fill inside the ring (default panel). */
+.mw-aurora-ring {
+  background:
+    linear-gradient(var(--ring-bg, var(--mw-panel)), var(--ring-bg, var(--mw-panel))) padding-box,
+    var(--mw-aurora) border-box;
+  border: 1px solid transparent;
+}

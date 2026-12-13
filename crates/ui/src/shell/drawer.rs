@@ -17,6 +17,7 @@ use std::sync::atomic::Ordering as AtomicOrdering;
 use std::time::Duration;
 
 use gpui_kit::component::WindowExt as _;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui_kit::component::notification::Notification;
@@ -64,6 +65,8 @@ pub enum DrawerEvent {
     Insert(PathBuf),
     /// The user opened this folder; with shell-follow on, the pane runs `cd`.
     Navigated(PathBuf),
+    /// "Start chat here": the pane's clean Claude chat moves to this folder.
+    StartChat(PathBuf),
 }
 
 #[derive(Debug, Clone)]
@@ -108,6 +111,9 @@ pub struct FileDrawer {
     follow: bool,
     /// A command is running, so shell-follow cannot send `cd` right now.
     follow_blocked: bool,
+    /// Folder of the pane's Claude chat while no message was sent in it: in any other
+    /// folder the drawer offers "Start chat here".
+    chat_dir: Option<PathBuf>,
     /// Bumped per listing; an older listing that finishes late is dropped.
     epoch: u64,
     scroll: UniformListScrollHandle,
@@ -154,6 +160,7 @@ impl FileDrawer {
             show_hidden: false,
             follow,
             follow_blocked: false,
+            chat_dir: None,
             epoch: 0,
             scroll: UniformListScrollHandle::new(),
             transfers: Vec::new(),
@@ -213,6 +220,15 @@ impl FileDrawer {
     pub fn set_follow_blocked(&mut self, blocked: bool, cx: &mut Context<Self>) {
         if self.follow_blocked != blocked {
             self.follow_blocked = blocked;
+            cx.notify();
+        }
+    }
+
+    /// The folder of the pane's Claude chat while it can still move; None hides "Start chat
+    /// here".
+    pub fn set_chat_dir(&mut self, dir: Option<PathBuf>, cx: &mut Context<Self>) {
+        if self.chat_dir != dir {
+            self.chat_dir = dir;
             cx.notify();
         }
     }
@@ -1010,6 +1026,24 @@ impl Render for FileDrawer {
                 cx.listener(|drawer, dragged: &DraggedPath, _, cx| drawer.drop_path(dragged, cx)),
             )
             .child(self.render_crumb(p, cx))
+            .when(
+                self.chat_dir.as_ref().is_some_and(|dir| *dir != self.dir),
+                |d| {
+                    d.child(
+                        div().flex_none().px(px(8.)).pb(px(6.)).child(
+                            Button::new("drawer-start-chat")
+                                .small()
+                                .primary()
+                                .w_full()
+                                .label("Start chat here")
+                                .tooltip("Moves this chat to the folder shown here. Claude starts again in it.")
+                                .on_click(cx.listener(|drawer, _, _, cx| {
+                                    cx.emit(DrawerEvent::StartChat(drawer.dir.clone()));
+                                })),
+                        ),
+                    )
+                },
+            )
             .child(
                 div()
                     .flex_none()

@@ -1,0 +1,40 @@
+[package]
+name = "maomi-remote"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+async-channel.workspace = true
+base64.workspace = true
+# Current-thread runtime on the server's own thread; `process` runs `tailscale whois`.
+tokio = { version = "1", features = ["rt", "net", "sync", "time", "macros", "process"] }
+hyper = { version = "1", features = ["server", "http1"] }
+# TokioIo / TokioTimer adapters for hyper.
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
+# WebSocket framing over hyper's upgraded connection; `handshake` only for the accept key and the test client.
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+# Interface addresses (Tailscale / LAN) without unsafe code of our own.
+if-addrs = "0.16"
+getrandom = "0.3"
+sha2 = "0.10"
+subtle = "2.6"
+# HTTPS on Tailscale with the cert from `tailscale cert`. ring, as elsewhere in the workspace (no aws-lc).
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+
+[dev-dependencies]
+# A throwaway self-signed cert for the HTTPS tests.
+rcgen = { version = "0.13", default-features = false, features = ["ring", "pem", "crypto"] }
+tokio = { version = "1", features = ["rt", "net", "sync", "time", "macros", "process", "io-util"] }
+
+[lints]
+workspace = true

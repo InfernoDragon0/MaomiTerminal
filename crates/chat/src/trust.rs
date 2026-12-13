@@ -23,11 +23,45 @@ pub fn is_trusted(cwd: &Path, maomi_trusted: &[PathBuf]) -> bool {
     trusted_by(cwd, claude.as_ref(), maomi_trusted)
 }
 
+/// [`is_trusted`] for folders a paired phone asks for. Trust given to a drive root, the home folder or a folder
+/// above it is ignored here: one click of trust on `C:/` should not let the phone open Claude anywhere on the drive.
+pub fn is_trusted_remote(cwd: &Path, maomi_trusted: &[PathBuf]) -> bool {
+    let claude = claude_json_path()
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok());
+    let home = std::env::home_dir().map(|h| key(&h));
+    trusted_with(cwd, claude.as_ref(), maomi_trusted, |folder| {
+        !too_broad(folder, home.as_deref())
+    })
+}
+
+/// A drive root (`c:`), the home folder, or a folder that holds the home folder.
+fn too_broad(folder: &str, home: Option<&str>) -> bool {
+    let parts: Vec<&str> = folder.split('/').filter(|p| !p.is_empty()).collect();
+    let drive_root = parts.len() == 1 && parts[0].len() == 2 && parts[0].ends_with(':');
+    let holds_home = home.is_some_and(|h| {
+        let h = h.trim_end_matches('/');
+        h == folder || h.strip_prefix(folder).is_some_and(|rest| rest.starts_with('/'))
+    });
+    drive_root || holds_home
+}
+
 fn trusted_by(cwd: &Path, claude: Option<&Value>, maomi_trusted: &[PathBuf]) -> bool {
+    trusted_with(cwd, claude, maomi_trusted, |_| true)
+}
+
+/// `root_ok` gets each trusted folder's key; a folder it refuses trusts nothing.
+fn trusted_with(
+    cwd: &Path,
+    claude: Option<&Value>,
+    maomi_trusted: &[PathBuf],
+    root_ok: impl Fn(&str) -> bool,
+) -> bool {
     let wanted = key(cwd);
     let covers = |folder: &str| {
         let folder = folder.trim_end_matches('/');
         !folder.is_empty()
+            && root_ok(folder)
             && (wanted == folder
                 || wanted
                     .strip_prefix(folder)
@@ -104,5 +138,27 @@ mod tests {
             None,
             &[PathBuf::from("/")]
         ));
+    }
+
+    #[test]
+    fn remote_ignores_drive_roots_and_the_home_folder() {
+        let home = Some("c:/users/me");
+        assert!(too_broad("c:", home));
+        assert!(too_broad("c:/users", home));
+        assert!(too_broad("c:/users/me", home));
+        assert!(!too_broad("c:/users/me/repo", home));
+        assert!(!too_broad("c:/users/mel", home));
+        assert!(!too_broad("f:/work", home));
+        assert!(too_broad("/home", Some("/home/me")));
+
+        let c = json!({ "projects": {
+            "c:/": { "hasTrustDialogAccepted": true },
+            "f:/Work/Trusted": { "hasTrustDialogAccepted": true },
+        }});
+        let ok = |f: &str| !too_broad(f, home);
+        assert!(!trusted_with(Path::new("c:/anything"), Some(&c), &[], ok));
+        assert!(trusted_with(Path::new("f:/Work/Trusted/sub"), Some(&c), &[], ok));
+        // The desktop check still honours the broad entry.
+        assert!(trusted_by(Path::new("c:/anything"), Some(&c), &[]));
     }
 }

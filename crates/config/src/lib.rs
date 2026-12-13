@@ -53,6 +53,29 @@ pub struct Config {
     pub ssh: SshSettings,
     pub editor: EditorSettings,
     pub claude: ClaudeSettings,
+    pub remote: RemoteSettings,
+}
+
+/// Remote control from a paired phone browser (`maomi-remote`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RemoteSettings {
+    /// The server runs.
+    pub enabled: bool,
+    /// TCP port on every served address; 0 becomes the default.
+    pub port: u16,
+    /// Also serve private LAN addresses (cleartext on the LAN; Tailscale traffic is encrypted).
+    pub lan: bool,
+}
+
+impl Default for RemoteSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            port: 7317,
+            lan: false,
+        }
+    }
 }
 
 /// Claude tabs (the Agent SDK chat).
@@ -203,6 +226,7 @@ impl Default for Config {
             ssh: SshSettings::default(),
             editor: EditorSettings::default(),
             claude: ClaudeSettings::default(),
+            remote: RemoteSettings::default(),
         }
     }
 }
@@ -303,6 +327,9 @@ impl Config {
                 *text = None;
             }
         }
+        if self.remote.port == 0 {
+            self.remote.port = RemoteSettings::default().port;
+        }
         if self
             .shell
             .startup_dir
@@ -368,6 +395,11 @@ pub fn mockup_preview_dir() -> Result<PathBuf, ConfigError> {
 /// The chat sidecar script and its Agent SDK install (`<dir>/sdk`) live here.
 pub fn chat_data_dir() -> Result<PathBuf, ConfigError> {
     Ok(strategy()?.data_dir().join("chat"))
+}
+
+/// Paired remote devices (token hashes only), next to `config.json`.
+pub fn remote_devices_path() -> Result<PathBuf, ConfigError> {
+    Ok(config_dir()?.join("remote-devices.json"))
 }
 
 /// Panics are written here: release builds have no console to print them to.
@@ -487,6 +519,27 @@ mod tests {
         assert_eq!(config.appearance, Appearance::default());
         assert!(config.updates.auto);
         assert_eq!(config.security, SecuritySettings::default());
+    }
+
+    #[test]
+    fn remote_defaults_off_for_older_files() {
+        let config = Config::parse(r#"{"version": 1, "claude": {"mode": "plan"}}"#).unwrap();
+        assert_eq!(config.remote, RemoteSettings::default());
+        assert!(!config.remote.enabled);
+        assert_eq!(config.remote.port, 7317);
+        assert!(!config.remote.lan);
+    }
+
+    #[test]
+    fn remote_settings_round_trip_and_port_zero_is_default() {
+        let config = Config::parse(
+            r#"{"version": 1, "remote": {"enabled": true, "lan": true, "port": 9000}}"#,
+        )
+        .unwrap();
+        assert!(config.remote.enabled && config.remote.lan);
+        assert_eq!(config.remote.port, 9000);
+        let config = Config::parse(r#"{"version": 1, "remote": {"port": 0}}"#).unwrap();
+        assert_eq!(config.remote.port, 7317);
     }
 
     #[test]

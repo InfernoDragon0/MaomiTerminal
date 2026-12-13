@@ -27,7 +27,15 @@ pub(crate) fn sidecar(cx: &mut App) -> Result<Sidecar, HostError> {
     }
     let sidecar = Sidecar::start(&options(cx)?)?;
     cx.default_global::<ChatHost>().sidecar = Some(sidecar.clone());
+    crate::shell::remote::sidecar_started(&sidecar, cx);
     Ok(sidecar)
+}
+
+/// The running sidecar, if one is up; never starts one.
+pub(crate) fn current(cx: &App) -> Option<Sidecar> {
+    cx.try_global::<ChatHost>()
+        .and_then(|h| h.sidecar.clone())
+        .filter(Sidecar::is_alive)
 }
 
 /// Ends the sidecar (and every chat in it) so the next [`sidecar`] call starts a fresh one,

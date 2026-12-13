@@ -1,0 +1,40 @@
+/* Page-level layout of the phone page. Component styles stay with their components. */
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: var(--mw-bg);
+  color: var(--mw-fg);
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  overscroll-behavior: none;
+  -webkit-tap-highlight-color: transparent;
+}
+body {
+  font-family: var(--mw-font);
+  font-size: 14px;
+}
+/* The app box is the visible viewport (keyboard-aware, see remote/viewport.ts); 100dvh until that runs. */
+#app {
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: var(--app-top, 0px);
+  height: var(--app-h, 100dvh);
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+}
+#app > * {
+  flex: 1;
+  min-height: 0;
+}
+button,
+input,
+textarea,
+select {
+  touch-action: manipulation;
+}

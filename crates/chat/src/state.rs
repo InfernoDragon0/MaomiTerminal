@@ -76,6 +76,8 @@ pub struct LocalMessage {
     pub at: u64,
     pub text: String,
     pub queued: bool,
+    /// The paired phone that sent it (remote control); None when typed here.
+    pub from: Option<String>,
 }
 
 /// One message typed while Claude works, waiting out the grace period.
@@ -87,6 +89,8 @@ pub struct Queued {
     /// What is sent (typed text plus pasted text and context).
     pub full: String,
     pub images: Vec<Image>,
+    /// See [`LocalMessage::from`].
+    pub from: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -333,10 +337,10 @@ impl ChatSession {
                 if let Some(mut w) = usage::rate_limit_window(window, *utilization, *resets_at) {
                     let prev = self.windows.get(window);
                     // The event's share has two digits (0.33); keep the precise read it rounds to.
-                    if let (Some(new), Some(old)) = (w.percent, prev.and_then(|p| p.percent)) {
-                        if (new - old).abs() < 1.0 {
-                            w.percent = None;
-                        }
+                    if let (Some(new), Some(old)) = (w.percent, prev.and_then(|p| p.percent))
+                        && (new - old).abs() < 1.0
+                    {
+                        w.percent = None;
                     }
                     let w = keep_known(w, prev);
                     self.windows.insert(w.id.clone(), w);
@@ -478,6 +482,18 @@ impl ChatSession {
 
     /// Queues a message typed while Claude works; it goes after [`QUEUE_GRACE_MS`].
     pub fn enqueue(&mut self, typed: String, full: String, images: Vec<Image>, now: u64) {
+        self.enqueue_from(typed, full, images, None, now);
+    }
+
+    /// [`Self::enqueue`] for a message from a paired phone (`from` is its name).
+    pub fn enqueue_from(
+        &mut self,
+        typed: String,
+        full: String,
+        images: Vec<Image>,
+        from: Option<String>,
+        now: u64,
+    ) {
         let mut at = now;
         while self.queue.iter().any(|q| q.at == at) {
             at += 1;
@@ -490,12 +506,14 @@ impl ChatSession {
                 typed.clone()
             },
             queued: true,
+            from: from.clone(),
         });
         self.queue.push(Queued {
             at,
             typed,
             full,
             images,
+            from,
         });
     }
 
@@ -533,11 +551,14 @@ impl ChatSession {
                 .collect::<Vec<_>>()
                 .join("\n\n");
             let images = items.iter().flat_map(|q| q.images.clone()).collect();
+            // A merge holding any phone message is marked as the phone's.
+            let from = items.iter().find_map(|q| q.from.clone());
             return vec![Queued {
                 at: items[0].at,
                 typed: String::new(),
                 full,
                 images,
+                from,
             }];
         }
         items

@@ -21,6 +21,7 @@ use gpui_kit::{
 use maomi_term::{CursorShape, Shell, available_shells, default_shell};
 
 use super::settings_chat::ClaudeSection;
+use super::settings_remote::RemoteSection;
 use super::ssh_keys::SshKeysSection;
 use crate::settings::{self, CURSOR_STYLES, SYSTEM_MODE};
 use crate::updates::{self, UpdateState};
@@ -29,10 +30,11 @@ use crate::{Mode, Palette, Skin, TERMINAL_FAMILY, Theme, set_theme};
 
 type LabelSelect = SelectState<SearchableVec<SharedString>>;
 
-const SECTIONS: [&str; 7] = [
+const SECTIONS: [&str; 8] = [
     "Appearance",
     "Shell",
     "Claude",
+    "Remote",
     "Security",
     "SSH keys",
     "Updates",
@@ -59,6 +61,8 @@ pub struct SettingsPage {
     ssh_keys: Entity<SshKeysSection>,
     /// Claude Agent SDK, paths and defaults.
     claude: Entity<ClaudeSection>,
+    /// Remote control: server switch, pairing and devices.
+    remote: Entity<RemoteSection>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -270,6 +274,7 @@ impl SettingsPage {
             presence: None,
             ssh_keys: cx.new(SshKeysSection::new),
             claude: cx.new(|cx| ClaudeSection::new(window, cx)),
+            remote: cx.new(|cx| RemoteSection::new(window, cx)),
             _subscriptions: subscriptions,
         }
     }
@@ -477,7 +482,7 @@ impl SettingsPage {
                 row(
                     "Code editor",
                     Some(
-                        "File links open here at their line. {file} and {line} fill in; empty = auto. Saved on Enter.",
+                        "File links open here at their line; pictures, web pages and PDFs open in their default app. {file} and {line} fill in; empty = auto. Saved on Enter.",
                     ),
                     p,
                     div()
@@ -755,6 +760,7 @@ impl Render for SettingsPage {
                             appearance,
                             shell,
                             self.claude.clone().into_any_element(),
+                            self.remote.clone().into_any_element(),
                             security,
                             self.ssh_keys.clone().into_any_element(),
                             updates,

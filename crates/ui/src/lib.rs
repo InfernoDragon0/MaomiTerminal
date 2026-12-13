@@ -190,6 +190,7 @@ pub fn set_theme(cx: &mut App, theme: Theme) {
     cx.set_global(CurrentTheme(theme));
     apply(theme, cx);
     settings::store_theme(theme, cx);
+    shell::remote::theme_changed(cx);
 }
 
 /// Installs `config`, registers the skin/mode actions and their keybindings, and applies the

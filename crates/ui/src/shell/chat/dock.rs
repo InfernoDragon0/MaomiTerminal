@@ -270,7 +270,14 @@ impl ChatPanel {
 
     /// The trimmed text of the "tell Claude instead" box, if any.
     fn note_text(&self, cx: &Context<Self>) -> Option<String> {
-        let text = self.question.note.as_ref()?.read(cx).value().trim().to_owned();
+        let text = self
+            .question
+            .note
+            .as_ref()?
+            .read(cx)
+            .value()
+            .trim()
+            .to_owned();
         (!text.is_empty()).then_some(text)
     }
 
@@ -325,8 +332,7 @@ impl ChatPanel {
         if let Some(input) = self.question.typed.get(&qi) {
             return input.clone();
         }
-        let input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Type something\u{2026}"));
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Type something\u{2026}"));
         self.question.subs.push(cx.subscribe_in(
             &input,
             window,

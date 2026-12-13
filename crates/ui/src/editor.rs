@@ -1,5 +1,6 @@
-//! Opens files in the user's code editor at a line (Settings > Code editor). With no editor
-//! set or found, the file opens in the OS's default app for its type.
+//! Opens files in the user's code editor at a line (Settings > Code editor). Pictures, web
+//! pages and PDFs open in the OS's default app for their type, and so does every file when no
+//! editor is set or found.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -11,6 +12,12 @@ use crate::settings;
 /// Editors tried in order when Settings name none: (program, args before the target).
 const KNOWN: &[(&str, &[&str])] = &[("code", &["-g"]), ("cursor", &["-g"]), ("zed", &[])];
 
+/// File types a viewer shows better than a code editor: pictures, web pages, PDFs.
+const VIEWED: &[&str] = &[
+    "png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "tif", "tiff", "avif", "heic", "html",
+    "htm", "pdf",
+];
+
 /// Opens `path` (at `line` when given) in the code editor, or in the default app. Paths come
 /// from terminal output and Claude's replies, so network paths are refused and a file the
 /// default app would run (a script, a shortcut) is shown in its folder instead.
@@ -20,7 +27,8 @@ pub fn open_file(path: &Path, line: Option<u32>, cx: &mut App) {
         return;
     }
     let command = settings::config(cx).editor.command;
-    if let Some(argv) = editor_argv(command.as_deref(), path, line, find_program)
+    if !opens_in_viewer(path, line)
+        && let Some(argv) = editor_argv(command.as_deref(), path, line, find_program)
         && spawn(&argv)
     {
         return;
@@ -30,6 +38,69 @@ pub fn open_file(path: &Path, line: Option<u32>, cx: &mut App) {
     } else {
         cx.open_with_system(path);
     }
+}
+
+/// Whether `path` skips the code editor: a [`VIEWED`] type named without a line. With a line
+/// (`page.html:12`) the link points into the source, so the editor opens it.
+fn opens_in_viewer(path: &Path, line: Option<u32>) -> bool {
+    line.is_none()
+        && path
+            .extension()
+            .map(|e| e.to_string_lossy().to_ascii_lowercase())
+            .is_some_and(|ext| VIEWED.contains(&ext.as_str()))
+}
+
+/// The file a `file:` URL names (a terminal hyperlink); None for any other scheme. A URL that
+/// names another computer gives a network path, which [`open_file`] refuses.
+pub fn file_url_path(url: &str) -> Option<PathBuf> {
+    let rest = url.get(..5).filter(|s| s.eq_ignore_ascii_case("file:"))?;
+    let rest = &url[rest.len()..];
+    let rest = rest.split(['?', '#']).next().unwrap_or(rest);
+    let (host, path) = match rest.strip_prefix("//") {
+        Some(after) => match after.find('/') {
+            Some(slash) => after.split_at(slash),
+            None => (after, ""),
+        },
+        None => ("", rest),
+    };
+    let path = percent_decode(path);
+    let local = host.is_empty()
+        || host.eq_ignore_ascii_case("localhost")
+        || ["COMPUTERNAME", "HOSTNAME"]
+            .iter()
+            .filter_map(|name| std::env::var(name).ok())
+            .any(|name| name.eq_ignore_ascii_case(host));
+    if !local {
+        return Some(PathBuf::from(format!("//{host}{path}")));
+    }
+    // `/C:/p/a.png` is the URL form of `C:/p/a.png`.
+    let bytes = path.as_bytes();
+    let drive =
+        bytes.len() >= 3 && bytes[0] == b'/' && bytes[1].is_ascii_alphabetic() && bytes[2] == b':';
+    Some(PathBuf::from(if drive { &path[1..] } else { &path[..] }))
+}
+
+/// `%41` → `A`; a `%` without two hex digits stays as written.
+fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let hex = |b: u8| (b as char).to_digit(16).map(|d| d as u8);
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && let (Some(hi), Some(lo)) = (
+                bytes.get(i + 1).copied().and_then(hex),
+                bytes.get(i + 2).copied().and_then(hex),
+            )
+        {
+            out.push(hi * 16 + lo);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// A UNC or device path (`\\server\share`, `//server/share`, `\\?\…`). Touching one makes
@@ -262,6 +333,41 @@ mod tests {
         for p in ["/p/a.rs", "/p/notes.md", "/p/shot.png"] {
             assert!(!runs_when_opened(Path::new(p)), "{p}");
         }
+    }
+
+    #[test]
+    fn pictures_and_pages_skip_the_editor() {
+        for p in ["/p/shot.PNG", "/p/a.jpeg", "/p/index.html", "/p/doc.pdf"] {
+            assert!(opens_in_viewer(Path::new(p), None), "{p}");
+        }
+        assert!(!opens_in_viewer(Path::new("/p/index.html"), Some(12)));
+        for p in ["/p/a.rs", "/p/notes.md", "/p/icon.svg", "/p/Makefile"] {
+            assert!(!opens_in_viewer(Path::new(p), None), "{p}");
+        }
+    }
+
+    #[test]
+    fn file_urls_become_paths() {
+        let path = |url| file_url_path(url).map(|p| p.display().to_string());
+        assert_eq!(
+            path("file:///C:/p/my%20shot.png").as_deref(),
+            Some("C:/p/my shot.png")
+        );
+        assert_eq!(
+            path("FILE://localhost/home/me/a.rs").as_deref(),
+            Some("/home/me/a.rs")
+        );
+        assert_eq!(path("file:/home/me/a.rs").as_deref(), Some("/home/me/a.rs"));
+        assert_eq!(path("file:///p/a.html#top").as_deref(), Some("/p/a.html"));
+        assert_eq!(path("file:///p/100%.txt").as_deref(), Some("/p/100%.txt"));
+        assert_eq!(path("https://example.com/a.png"), None);
+        assert_eq!(path("files:///p/a"), None);
+    }
+
+    #[test]
+    fn file_url_of_another_computer_is_a_network_path() {
+        let path = file_url_path("file://fileserver/share/a.png").unwrap();
+        assert!(is_network_path(&path), "{}", path.display());
     }
 
     #[test]

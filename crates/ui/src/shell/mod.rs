@@ -9,11 +9,13 @@ mod hosts;
 mod mockups;
 mod pane;
 mod process;
+pub(crate) mod remote;
 mod repo_dock;
 mod repo_page;
 mod repo_toolbar;
 mod settings_chat;
 mod settings_page;
+mod settings_remote;
 mod snippets;
 mod ssh;
 mod ssh_keys;
@@ -90,6 +92,7 @@ pub(crate) fn init(cx: &mut App) {
     snippets::install(cx);
     hosts::install(cx);
     workbench::install(cx);
+    remote::install(cx);
     // The WSL distro list starts wsl.exe; reading it now keeps the shell menu from waiting.
     std::thread::spawn(maomi_term::available_shells);
     std::thread::spawn(agent::sweep_stale);

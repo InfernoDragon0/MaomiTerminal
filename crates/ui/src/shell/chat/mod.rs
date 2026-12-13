@@ -11,6 +11,7 @@ mod composer;
 mod dock;
 pub(crate) mod host;
 mod menus;
+pub(crate) mod remote_ops;
 mod stream;
 
 use std::collections::{HashMap, HashSet};
@@ -152,6 +153,10 @@ pub struct ChatPanel {
     /// Text inserted from outside (file drawer, Workbench) waits for a window to land in.
     inserts: String,
     events: Option<Task<()>>,
+    /// Counts starts and closes: a start that finishes after a newer one closes the chat it got.
+    starts: u64,
+    /// The tab opened on an earlier Claude session, so it never counts as a clean chat.
+    resumed: bool,
     _tick: Task<()>,
     focus: FocusHandle,
     _subs: Vec<Subscription>,
@@ -167,6 +172,7 @@ impl ChatPanel {
     ) -> Self {
         let claude = settings::config(cx).claude;
         let mode = Mode::from_wire(&claude.mode).unwrap_or_default();
+        let on_session = resume.is_some();
         let mut session = ChatSession::starting(cwd.display().to_string(), resume, mode, now_ms());
         let resumed = seed(&mut session, &claude);
         let composer = cx.new(|cx| {
@@ -241,6 +247,8 @@ impl ChatPanel {
             compose: composer::Compose::default(),
             inserts: String::new(),
             events: None,
+            starts: 0,
+            resumed: on_session,
             _tick: tick,
             focus: cx.focus_handle(),
             _subs: subs,
@@ -384,6 +392,8 @@ impl ChatPanel {
         self.sidecar = Some(sidecar.clone());
         self.session.phase = Phase::Starting;
         self.session.message.clear();
+        self.starts += 1;
+        let epoch = self.starts;
         let claude = settings::config(cx).claude;
         let request = StartRequest {
             cwd: self.cwd.display().to_string(),
@@ -399,6 +409,9 @@ impl ChatPanel {
                 && status.status == "missing"
             {
                 _ = this.update(cx, |chat, cx| {
+                    if chat.starts != epoch {
+                        return;
+                    }
                     if chat.setup != Setup::Declined {
                         chat.setup = Setup::Sdk(status.wanted);
                     }
@@ -417,23 +430,32 @@ impl ChatPanel {
                     .to_owned(),
                 Err(err) => {
                     _ = this.update(cx, |chat, cx| {
-                        chat.events = None;
-                        chat.fail(start_error(&err), cx);
+                        if chat.starts == epoch {
+                            chat.events = None;
+                            chat.fail(start_error(&err), cx);
+                        }
                     });
                     return;
                 }
             };
             let events = sidecar.subscribe(&chat_id);
             let ok = this.update(cx, |chat, cx| {
+                if chat.starts != epoch {
+                    return false;
+                }
                 chat.session.chat_id = Some(chat_id.clone());
                 chat.load_lists(cx);
                 for input in std::mem::take(&mut chat.pending) {
                     chat.call("chatSend", json!([chat_id, input]), cx);
                 }
-                cx.notify();
+                // Changed, so remote control learns the new chat id and forwards its events.
+                chat.changed(cx);
+                true
             });
-            if ok.is_err() {
+            // The tab closed or moved on while this start ran: end the chat nobody holds.
+            if !ok.unwrap_or(false) {
                 sidecar.forget(&chat_id);
+                _ = sidecar.call::<Value>("chatClose", json!([chat_id])).await;
                 return;
             }
             while let Ok(msg) = events.recv().await {
@@ -465,13 +487,22 @@ impl ChatPanel {
 
     /// Ends this tab's Claude process; the chat stays on screen and resumes on the next message.
     fn close_process(&mut self, cx: &mut Context<Self>) {
-        if let Some(id) = self.session.chat_id.take() {
-            self.call("chatClose", json!([id]), cx);
-            if let Some(sidecar) = &self.sidecar {
-                sidecar.forget(&id);
+        self.starts += 1;
+        match self.session.chat_id.take() {
+            Some(id) => {
+                self.call("chatClose", json!([id]), cx);
+                if let Some(sidecar) = &self.sidecar {
+                    sidecar.forget(&id);
+                }
+                self.events = None;
+            }
+            // Still starting: the start runs on and closes the chat it gets.
+            None => {
+                if let Some(start) = self.events.take() {
+                    start.detach();
+                }
             }
         }
-        self.events = None;
         if !matches!(self.session.phase, Phase::Error | Phase::LoggedOut) {
             self.session.phase = Phase::Closed;
         }
@@ -480,6 +511,7 @@ impl ChatPanel {
     /// "New chat" (None) or "Resume": this tab switches to that Claude session.
     fn switch_session(&mut self, resume: Option<String>, cx: &mut Context<Self>) {
         self.close_process(cx);
+        self.resumed = resume.is_some();
         let mode = self.session.mode;
         self.session =
             ChatSession::starting(self.cwd.display().to_string(), resume, mode, now_ms());
@@ -502,6 +534,33 @@ impl ChatPanel {
         self.reload_transcript(cx);
         self.start(cx);
         self.changed(cx);
+    }
+
+    /// No message was sent and no earlier session is open: the chat can still move to another
+    /// folder.
+    pub fn is_clean(&self) -> bool {
+        !self.resumed
+            && self.entries.is_empty()
+            && self.pending.is_empty()
+            && self.session.local.is_empty()
+            && self.session.replies.is_empty()
+            && self.session.streaming.is_none()
+            && !self.session.is_busy()
+    }
+
+    /// Moves a clean chat to `dir`: the idle Claude process ends and a new one starts there,
+    /// after the trust check for that folder.
+    pub fn move_to(&mut self, dir: PathBuf, cx: &mut Context<Self>) {
+        if !self.is_clean() || dir == self.cwd {
+            return;
+        }
+        self.cwd = dir;
+        // The board, recent chats, MCP servers and `@` files belong to the old folder.
+        self.board = None;
+        self.recent.clear();
+        self.mcp = None;
+        self.compose.folder_changed();
+        self.switch_session(None, cx);
     }
 
     fn retry(&mut self, cx: &mut Context<Self>) {
@@ -564,6 +623,7 @@ impl ChatPanel {
                     queued.typed.clone()
                 },
                 queued: false,
+                from: queued.from,
             });
             self.send_input(
                 Input {
@@ -800,17 +860,19 @@ impl ChatPanel {
         .detach();
     }
 
-    /// `typed` shows in the bubble; `full` (typed plus pasted text and context) is sent.
+    /// `typed` shows in the bubble; `full` (typed plus pasted text and context) is sent. `from` names the paired
+    /// phone that sent it, so the desktop marks the message.
     fn send_text(
         &mut self,
         typed: String,
         full: String,
         images: Vec<Image>,
+        from: Option<String>,
         cx: &mut Context<Self>,
     ) {
         let now = now_ms();
         if self.session.phase == Phase::Working {
-            self.session.enqueue(typed, full, images, now);
+            self.session.enqueue_from(typed, full, images, from, now);
         } else {
             self.session.local.push(LocalMessage {
                 at: now,
@@ -820,6 +882,7 @@ impl ChatPanel {
                     typed
                 },
                 queued: false,
+                from,
             });
             self.send_input(Input { text: full, images }, cx);
         }

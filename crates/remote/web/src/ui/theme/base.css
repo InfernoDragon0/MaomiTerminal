@@ -1,0 +1,228 @@
+/*
+ * Shared component classes for @maomi/ui (buttons, cards, tables, grid cells, notes). Uses only --mw-* tokens.
+ * Every class is prefixed `mw-` so the stylesheet can be global without clashing with host pages.
+ * Skin-specific touches are scoped under [data-mw-theme="luxcat"] and still use tokens only.
+ */
+
+.mw-root {
+  font-family: var(--mw-font);
+  font-size: var(--mw-font-size);
+  line-height: 1.5;
+  color: var(--mw-fg);
+  box-sizing: border-box;
+}
+.mw-root *,
+.mw-root *::before,
+.mw-root *::after {
+  box-sizing: inherit;
+}
+.mw-root code,
+.mw-mono {
+  font-family: var(--mw-font-mono);
+}
+.mw-root code {
+  font-size: 0.92em;
+  color: var(--mw-fg-emph);
+}
+
+/* ---- Theme change: soft cross-fade (state.ts `transitionTheme`) --------------------------------------- */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 0.45s;
+  animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+}
+/* Without View Transitions, colours ease over instead of snapping. */
+.mw-theming,
+.mw-theming *,
+.mw-theming *::before,
+.mw-theming *::after {
+  transition:
+    background-color 0.4s ease,
+    color 0.4s ease,
+    border-color 0.4s ease,
+    box-shadow 0.4s ease,
+    fill 0.4s ease,
+    stroke 0.4s ease !important;
+}
+
+/* Document hidden (MaomiApp sets `data-mw-hidden`): every infinite animation holds still, wherever it lives. */
+:root[data-mw-hidden] *,
+:root[data-mw-hidden] *::before,
+:root[data-mw-hidden] *::after {
+  animation-play-state: paused !important;
+}
+
+/* Buttons, chips, badges, switches, fields, segmented controls, selects, scrollbars: primitives.css. */
+.mw-root :focus-visible {
+  outline: 1px solid var(--mw-focus);
+  outline-offset: 1px;
+}
+
+/* ---- Text --------------------------------------------------------------------------------------------- */
+.mw-note {
+  font-size: 11px;
+  color: var(--mw-muted);
+}
+.mw-section-title {
+  margin: 18px 0 8px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--mw-muted);
+}
+.mw-section-title:first-child {
+  margin-top: 0;
+}
+[data-mw-theme="luxcat"] .mw-section-title {
+  color: var(--mw-heading);
+}
+.mw-ellipsis {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.mw-num {
+  font-variant-numeric: tabular-nums;
+}
+.mw-emph {
+  color: var(--mw-fg-emph);
+  font-weight: 600;
+}
+.mw-error-text {
+  color: var(--mw-error);
+}
+.mw-ok-text {
+  color: var(--mw-ok);
+}
+.mw-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+/* ---- Surfaces ----------------------------------------------------------------------------------------- */
+.mw-card {
+  background: var(--mw-panel2);
+  border: 1px solid var(--mw-border);
+  border-radius: var(--mw-radius);
+  padding: 12px 14px;
+}
+.mw-pill {
+  display: inline-block;
+  padding: 0 7px;
+  border-radius: var(--mw-radius-pill);
+  background: var(--mw-track);
+  color: var(--mw-fg);
+  font-size: 10.5px;
+  line-height: 16px;
+  white-space: nowrap;
+}
+.mw-empty {
+  padding: 22px 16px;
+  text-align: center;
+  color: var(--mw-muted);
+  border: 1px dashed var(--mw-border);
+  border-radius: var(--mw-radius);
+}
+.mw-empty strong {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--mw-heading);
+  font-weight: 600;
+  font-size: 13px;
+}
+.mw-empty .mw-btn {
+  margin-top: 10px;
+}
+
+/* ---- Grid tables (session lists, Agent HQ) ------------------------------------------------------------ */
+.mw-cell {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  padding: 7px 4px;
+  overflow: hidden;
+  color: var(--mw-fg);
+}
+.mw-head {
+  padding: 0 4px 7px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--mw-fg);
+  align-items: flex-end;
+}
+.mw-row-line {
+  border-bottom: 1px solid var(--mw-border);
+}
+.mw-chevron {
+  display: inline-flex;
+  width: 16px;
+  height: 16px;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1;
+  color: var(--mw-fg);
+  background: transparent;
+  border: 0;
+  border-radius: var(--mw-radius);
+  cursor: pointer;
+  flex: 0 0 auto;
+}
+.mw-chevron:hover {
+  background: var(--mw-hover);
+}
+
+/* ---- Data tables (per-model cost table, price table) ------------------------------------------------- */
+.mw-table-wrap {
+  max-width: 100%;
+  overflow-x: auto;
+}
+.mw-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.mw-table th,
+.mw-table td {
+  padding: 5px 10px;
+  text-align: right;
+  border-bottom: 1px solid var(--mw-border);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.mw-table th:first-child,
+.mw-table td:first-child {
+  text-align: left;
+  font-variant-numeric: normal;
+}
+.mw-table th {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--mw-fg);
+}
+.mw-table td {
+  color: var(--mw-fg);
+}
+.mw-table tr.mw-total td {
+  color: var(--mw-fg-emph);
+  font-weight: 600;
+  border-top: 1px solid var(--mw-border);
+  border-bottom: 0;
+}
+[data-mw-theme="luxcat"] .mw-table td.mw-cost {
+  color: var(--mw-fg-emph);
+}
+
+/* Inputs (.mw-input, .mw-field): primitives.css. */

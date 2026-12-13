@@ -437,6 +437,26 @@ pub struct EventMessage {
     pub event: Event,
 }
 
+/// A `chatEvent` line as the sidecar wrote it. `event` keeps every field, including those
+/// [`Event`] does not model.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RawEvent {
+    pub chat_id: String,
+    pub seq: u64,
+    pub event: serde_json::Value,
+}
+
+impl RawEvent {
+    /// None when the line lacks `chatId`, `seq` or `event`.
+    pub fn from_line(line: &serde_json::Value) -> Option<Self> {
+        Some(Self {
+            chat_id: line.get("chatId")?.as_str()?.to_owned(),
+            seq: line.get("seq")?.as_u64()?,
+            event: line.get("event")?.clone(),
+        })
+    }
+}
+
 /// `sdkStatus` answer.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]

@@ -332,31 +332,152 @@ pub(crate) fn link_at(snapshot: &GridSnapshot, row: usize, col: usize) -> Option
         })
 }
 
-/// The file path token under cell (`row`, `col`), resolved against `cwd`; whether it exists
-/// is not checked. `row` indexes [`GridSnapshot::rows`].
-pub(crate) fn path_at(
+/// A file path under a cell and the `:line` written after it.
+pub(crate) type PathLink = (Link, Option<u32>);
+
+/// Rows above and below the pointer's row that one broken path may cover.
+const MAX_BROKEN_ROWS: usize = 3;
+
+/// The file paths the token under cell (`row`, `col`) may name, resolved against `cwd`, the
+/// one over the most rows first; whether any exists is not checked. A full-screen program
+/// (Claude Code) breaks long lines itself, so its rows carry no wrap mark: the token is also
+/// read joined with the rows that may continue it. `row` indexes [`GridSnapshot::rows`].
+pub(crate) fn paths_at(
     snapshot: &GridSnapshot,
     row: usize,
     col: usize,
     cwd: Option<&Path>,
-) -> Option<Link> {
-    let (first, cells, at) = wrapped_line(snapshot, row, col)?;
-    let (start, end, raw) = paths::path_at(&line_text(&cells), at)?;
-    Some(Link {
-        row: first,
-        start,
-        end,
-        columns: snapshot.columns,
-        target: LinkTarget::Path(paths::resolve(&raw, cwd)?),
-    })
+) -> Vec<PathLink> {
+    let mut found: Vec<PathLink> = Vec::new();
+    let Some((first, cells, at)) = wrapped_line(snapshot, row, col) else {
+        return found;
+    };
+    let columns = snapshot.columns;
+    let path_in = |text: &[char], at: usize| {
+        let (start, end, raw) = paths::path_at(text, at)?;
+        let token: String = text[start..end].iter().collect();
+        let target = LinkTarget::Path(paths::resolve(&raw, cwd)?);
+        Some((start, end, target, paths::location_line(&token)))
+    };
+    if cells.len() == columns {
+        for (top, text, offsets) in broken_lines(snapshot, row, col) {
+            let pointer = (row - top) * columns + col;
+            let Some((start, end, target, line)) = offsets
+                .iter()
+                .position(|&o| o == pointer)
+                .and_then(|at| path_in(&text, at))
+            else {
+                continue;
+            };
+            // The token has to reach from the first joined row into the last one.
+            let (start, end) = (offsets[start], offsets[end - 1] + 1);
+            let last_row = offsets.last().map_or(0, |o| o / columns);
+            if start >= columns
+                || (end - 1) / columns < last_row
+                || found.iter().any(|(l, _)| l.target == target)
+            {
+                continue;
+            }
+            let link = Link {
+                row: top,
+                start,
+                end,
+                columns,
+                target,
+            };
+            found.push((link, line));
+        }
+    }
+    if let Some((start, end, target, line)) = path_in(&line_text(&cells), at) {
+        let link = Link {
+            row: first,
+            start,
+            end,
+            columns,
+            target,
+        };
+        found.push((link, line));
+    }
+    found
 }
 
-/// The `:line` of the file path token under cell (`row`, `col`), when it has one.
-pub(crate) fn path_line_at(snapshot: &GridSnapshot, row: usize, col: usize) -> Option<u32> {
-    let (_, cells, at) = wrapped_line(snapshot, row, col)?;
-    let text = line_text(&cells);
-    let (start, end, _) = paths::path_at(&text, at)?;
-    paths::location_line(&text[start..end].iter().collect::<String>())
+/// Ways the rows around (`row`, `col`) may be one line a program broke itself, longest first:
+/// the first row, the joined text (each later row without its indent) and every char's offset
+/// from the first row's start. A program breaks a long word at its text width, so every row
+/// but the last has to end at the same column.
+fn broken_lines(
+    snapshot: &GridSnapshot,
+    row: usize,
+    col: usize,
+) -> Vec<(usize, Vec<char>, Vec<usize>)> {
+    let (rows, columns) = (snapshot.rows().count(), snapshot.columns);
+    let chars = |r: usize| line_text(&snapshot.row(r).iter().collect::<Vec<_>>());
+    let extent = |text: &[char]| {
+        let start = text.iter().position(|c| !c.is_whitespace())?;
+        let end = text.iter().rposition(|c| !c.is_whitespace())? + 1;
+        Some((start, end))
+    };
+    let own = chars(row);
+    let mut lines = Vec::new();
+    let Some((own_start, own_end)) = extent(&own).filter(|(s, e)| (*s..*e).contains(&col)) else {
+        return lines;
+    };
+    // Only the row's first token can continue the row above, only its last the row below.
+    let up = !own[own_start..col].iter().any(|c| c.is_whitespace());
+    let down = !own[col..own_end].iter().any(|c| c.is_whitespace());
+    for total in (1..=MAX_BROKEN_ROWS).rev() {
+        for above in 0..=total {
+            let below = total - above;
+            if (above > 0 && !up) || (below > 0 && !down) || above > row || row + below >= rows {
+                continue;
+            }
+            let top = row - above;
+            let (mut text, mut offsets) = (Vec::new(), Vec::new());
+            let mut edge = None;
+            let joined = (0..=total).all(|i| {
+                let line = chars(top + i);
+                let Some((start, end)) = extent(&line) else {
+                    return false;
+                };
+                let edge = *edge.get_or_insert(end);
+                if end > edge || (i < total && end != edge) {
+                    return false;
+                }
+                let from = if i == 0 { 0 } else { start };
+                text.extend_from_slice(&line[from..end]);
+                offsets.extend((from..end).map(|c| i * columns + c));
+                true
+            });
+            if joined {
+                lines.push((top, text, offsets));
+            }
+        }
+    }
+    lines
+}
+
+/// Columns `start..end` of `row` without the blank cells at both ends. A link over rows a
+/// program broke itself covers the next row's indent.
+pub(crate) fn trim_blank(
+    snapshot: &GridSnapshot,
+    row: usize,
+    start: usize,
+    end: usize,
+) -> (usize, usize) {
+    if row >= snapshot.rows().count() || end > snapshot.columns || start >= end {
+        return (start, end);
+    }
+    let cells = snapshot.row(row);
+    let blank =
+        |c: &SnapshotCell| c.c.is_whitespace() && !c.flags.contains(CellFlags::WIDE_CHAR_SPACER);
+    let Some(first) = cells[start..end].iter().position(|c| !blank(c)) else {
+        return (start, start);
+    };
+    let last = cells[start..end]
+        .iter()
+        .rposition(|c| !blank(c))
+        .unwrap_or(first);
+    (start + first, start + last + 1)
 }
 
 /// One char per column; the right half of a wide char becomes a space so columns line up.
@@ -498,6 +619,73 @@ mod tests {
         let link = link_at(&snap, 0, 2).unwrap();
         assert_eq!(link.target, LinkTarget::Url("https://a.example".into()));
         assert_eq!(link_at(&snap, 1, 1), None);
+    }
+
+    fn path_targets(snap: &GridSnapshot, row: usize, col: usize) -> Vec<(PathBuf, Option<u32>)> {
+        paths_at(snap, row, col, Some(Path::new("/work")))
+            .into_iter()
+            .map(|(link, line)| match link.target {
+                LinkTarget::Path(path) => (path, line),
+                LinkTarget::Url(url) => panic!("{url}"),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn path_a_program_broke_over_two_rows() {
+        // The program wrote a line break inside the path and indented the rest.
+        let snap = grid(20, b"see src/terminal_vi\r\n  ew/input.rs:42 ok");
+        let whole = (
+            Path::new("/work").join("src/terminal_view/input.rs"),
+            Some(42),
+        );
+        let top = path_targets(&snap, 0, 6);
+        assert_eq!(
+            top,
+            [
+                whole.clone(),
+                (Path::new("/work").join("src/terminal_vi"), None)
+            ]
+        );
+        let bottom = path_targets(&snap, 1, 3);
+        assert_eq!(
+            bottom,
+            [whole, (Path::new("/work").join("ew/input.rs"), Some(42))]
+        );
+        let (link, _) = &paths_at(&snap, 1, 3, Some(Path::new("/work")))[0];
+        assert_eq!(
+            link.segments().collect::<Vec<_>>(),
+            [(0, 4, 20), (1, 0, 16)]
+        );
+        assert_eq!(trim_blank(&snap, 0, 4, 20), (4, 19));
+        assert_eq!(trim_blank(&snap, 1, 0, 16), (2, 16));
+        // Tokens in the middle of a row stay alone.
+        assert_eq!(path_targets(&snap, 0, 1).len(), 1);
+        assert_eq!(path_targets(&snap, 1, 17).len(), 1);
+    }
+
+    #[test]
+    fn path_a_program_broke_over_three_rows() {
+        let snap = grid(12, b"at src/termi\r\n  nal_view/i\r\n  nput.rs");
+        let whole = Path::new("/work").join("src/terminal_view/input.rs");
+        for (row, col) in [(0, 5), (1, 4), (2, 3)] {
+            let found = path_targets(&snap, row, col);
+            assert_eq!(found[0], (whole.clone(), None), "at ({row}, {col})");
+        }
+    }
+
+    #[test]
+    fn rows_that_end_early_are_not_joined() {
+        // Row 0 ends before row 1 does: no program breaks a word there.
+        let snap = grid(30, b"see src/a\r\nb/c.rs and some more text");
+        assert_eq!(
+            path_targets(&snap, 0, 5),
+            [(Path::new("/work").join("src/a"), None)]
+        );
+        assert_eq!(
+            path_targets(&snap, 1, 1),
+            [(Path::new("/work").join("b/c.rs"), None)]
+        );
     }
 
     #[test]

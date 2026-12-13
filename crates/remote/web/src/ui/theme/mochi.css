@@ -1,0 +1,58 @@
+/*
+ * "Mochi" skin (desktop app and VS Code): Aurora's dark layout in warm greys with a soft lavender-mauve accent,
+ * blue kept to small status dots and one chart colour. Values are the approved mockup palette
+ * (.maomi/mockups/_system/tokens.css `[data-theme="mochi"]`); everything not listed here (derived tokens,
+ * z-index scale, fonts, column colours, glows, the rainbow gradient `--mw-aurora` / `--mw-rb`, fable, ctx steps)
+ * comes from tokens.css. The accent is light, so text on accent fills is dark (`--mw-accent-fg`).
+ * Activate with <html data-mw-theme="mochi">. Always dark: ignores data-mw-mode.
+ */
+[data-mw-theme="mochi"] {
+  color-scheme: dark;
+
+  /* Surfaces */
+  --mw-bg: #1b1a19;
+  --mw-panel: #21201e;
+  --mw-panel2: #282624;
+  --mw-hover: #312f2c;
+
+  /* Lines: warm white hairlines */
+  --mw-border: rgba(255, 248, 236, 0.07);
+  --mw-border-strong: rgba(255, 248, 236, 0.13);
+
+  /* Text */
+  --mw-fg: #bcb8b2;
+  --mw-fg-emph: #d6d2cb;
+  --mw-muted: #a0988e; /* mockup #968f86, lifted to keep 4.5:1 on --mw-hover and the board tints */
+  --mw-white: #f0ece6;
+
+  /* Accent (lavender-mauve) */
+  --mw-accent: #bda1d3;
+  --mw-accent-soft: rgba(189, 161, 211, 0.14);
+  --mw-accent-fg: #1d1820;
+
+  /* Palette */
+  --mw-c1: #89add2; /* blue */
+  --mw-c2: #bda1d3; /* mauve */
+  --mw-c3: #e28da9; /* rose */
+  --mw-c4: #efa46b; /* orange */
+  --mw-c5: #4bc0ab; /* teal */
+
+  /* Backdrop */
+  --mw-dot: rgba(255, 248, 236, 0.045);
+  --mw-nav-bg: rgba(27, 26, 25, 0.74);
+
+  /* Semantic: error leans red-orange, away from the mauve accent and rose c3 */
+  --mw-ok: #58b789;
+  --mw-warn: #dea14c;
+  --mw-error: #e7766a;
+  --mw-now: #81a8cf;
+  --mw-on-now: #0e1620;
+
+  /* Models */
+  --mw-model-opus: #c2a7d7;
+  --mw-model-sonnet: #6bb8c7;
+  --mw-model-haiku: #4bc096;
+
+  /* Elevation */
+  --mw-shade: #0a0908;
+}

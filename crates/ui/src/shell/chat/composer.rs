@@ -17,7 +17,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, ClipboardEntry, ClipboardItem, Context, FontWeight, Hsla, ImageFormat,
     InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, img, px, relative,
+    StatefulInteractiveElement as _, Styled as _, Task, Window, div, img, px, relative,
 };
 use maomi_chat::board;
 use maomi_chat::format;
@@ -117,6 +117,13 @@ impl Compose {
     pub(super) fn set_cache_key(&mut self, model: String, effort: Option<String>) {
         self.cache_key = Some(CacheKey { model, effort });
     }
+
+    /// The chat moved to another folder: its `@` files and `/` commands are listed again.
+    pub(super) fn folder_changed(&mut self) {
+        self.files = None;
+        self.commands.clear();
+        self.popup = None;
+    }
 }
 
 impl ChatPanel {
@@ -205,7 +212,9 @@ impl ChatPanel {
         self.composer
             .update(cx, |c, cx| c.set_value("", window, cx));
         self.compose.popup = None;
-        self.send_text(typed, full, images, cx);
+        self.send_text(typed, full, images, None, cx);
+        // Paired phones reload the transcript to show the desktop's message.
+        crate::shell::remote::desktop_sent(cx.entity_id(), cx);
     }
 
     fn run_local(&mut self, name: &str, cx: &mut Context<Self>) {
@@ -224,21 +233,40 @@ impl ChatPanel {
 
     /// Picks the model and/or effort for this chat; new chats start with the last pick.
     fn set_model(&mut self, model: Option<String>, effort: Option<String>, cx: &mut Context<Self>) {
+        self.pick_model(model, effort, true, cx);
+    }
+
+    /// Picks the permission mode for this chat; new chats start in the last pick.
+    fn set_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
+        self.pick_mode(mode, true, cx);
+    }
+
+    /// Model and/or effort for this chat; `save` also makes them the default of new chats. A paired
+    /// phone never saves, so it cannot change the desktop's defaults.
+    pub(super) fn pick_model(
+        &mut self,
+        model: Option<String>,
+        effort: Option<String>,
+        save: bool,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(m) = &model {
             self.session.model.clone_from(m);
         }
         if effort.is_some() {
             self.session.effort.clone_from(&effort);
         }
-        let (m, e) = (model.clone(), effort.clone());
-        crate::settings::update_config(cx, |c| {
-            if m.is_some() {
-                c.claude.model = m;
-            }
-            if e.is_some() {
-                c.claude.effort = e;
-            }
-        });
+        if save {
+            let (m, e) = (model.clone(), effort.clone());
+            crate::settings::update_config(cx, |c| {
+                if m.is_some() {
+                    c.claude.model = m;
+                }
+                if e.is_some() {
+                    c.claude.effort = e;
+                }
+            });
+        }
         self.configure(
             Config {
                 model,
@@ -250,11 +278,14 @@ impl ChatPanel {
         cx.notify();
     }
 
-    /// Picks the permission mode for this chat; new chats start in the last pick.
-    fn set_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
+    /// The permission mode of this chat; `save` also makes it the mode new chats start in. A paired
+    /// phone never saves: a phone pick of `auto` must not become the desktop's default.
+    pub(super) fn pick_mode(&mut self, mode: Mode, save: bool, cx: &mut Context<Self>) {
         self.session.mode = mode;
-        crate::settings::update_config(cx, |c| c.claude.mode = mode.wire().to_owned());
-        self.compose.popup = None;
+        if save {
+            crate::settings::update_config(cx, |c| c.claude.mode = mode.wire().to_owned());
+            self.compose.popup = None;
+        }
         self.configure(
             Config {
                 model: None,
@@ -415,17 +446,42 @@ impl ChatPanel {
         self.compose.listing = true;
         let root = self.cwd.clone();
         cx.spawn(async move |this, cx| {
+            let walked = root.clone();
             let files = cx
                 .background_executor()
-                .spawn(async move { list_files(&root) })
+                .spawn(async move { list_files(&walked) })
                 .await;
             _ = this.update(cx, |chat, cx| {
-                chat.compose.files = Some(Arc::new(files));
                 chat.compose.listing = false;
+                // A listing of the folder the chat has left is dropped.
+                if chat.cwd == root {
+                    chat.compose.files = Some(Arc::new(files));
+                }
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    /// The project files `@` lists, walked off the UI thread on first use and kept.
+    pub(super) fn project_files(&mut self, cx: &mut Context<Self>) -> Task<Arc<Vec<String>>> {
+        if let Some(files) = &self.compose.files {
+            return Task::ready(files.clone());
+        }
+        let root = self.cwd.clone();
+        cx.spawn(async move |this, cx| {
+            let files = cx
+                .background_executor()
+                .spawn(async move { list_files(&root) })
+                .await;
+            let files = Arc::new(files);
+            _ = this.update(cx, |chat, _| {
+                if chat.compose.files.is_none() {
+                    chat.compose.files = Some(files.clone());
+                }
+            });
+            files
+        })
     }
 
     /// Arrow keys, Tab and Esc drive the suggestion list while it shows.

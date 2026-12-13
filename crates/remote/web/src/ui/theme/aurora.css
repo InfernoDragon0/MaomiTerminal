@@ -1,0 +1,101 @@
+/*
+ * Aurora skin (VS Code extension and desktop app): violet accent, the aurora gradient, soft glows. It replaces
+ * the old "vscode" skin that mapped every token onto the user's VS Code theme: Aurora is a fixed palette, only
+ * the UI font follows VS Code (`--vscode-font-family`, set in tokens.css).
+ * Activate with <html data-mw-theme="aurora">. Dark is the default (the values in tokens.css); light is
+ * `data-mw-mode="light"` or `"high-contrast-light"`, keyed off the host's mode attribute and NOT
+ * `prefers-color-scheme` (a webview's media query follows the OS, not the VS Code theme).
+ * A legacy `data-mw-theme="vscode"` is rewritten to "aurora" by `applyTheme` (state.ts).
+ * Values are the approved v2 mockup (.maomi/mockups/_system/tokens.css; dark = the calmer, lifted-surface version).
+ * Tuned so `npm run contrast-check -w @maomi/ui` passes: dark --mw-muted #8b8ba1 → #9898ac (the lifted --mw-hover
+ * needs it), --mw-c2 #a97af0 → #ac7ef2, --mw-accent-fg is dark (#17142e, tokens.css);
+ * light --mw-muted #6a6a80 → #67677c, --mw-accent #5b4bff → #594afa, --mw-ok #1f9d61 → #18774a, --mw-warn #c77700 → #975a00 (+ --mw-on-warn white),
+ * --mw-error #d93a3a → #c13434, --mw-now #0a6cd6 → #0966c9, --mw-c2 #8a4bf0 → #7f45dd, --mw-c4 #e07b2c →
+ * #ce722c, --mw-c5 #14a88f → #149b86, fable #c79100 → #b28205, haiku #14a46f → #149d6c, codex #0f9c84 →
+ * #0f9b83; light copper / blocked column / lane colours are darker mixes (below).
+ *
+ * Light mode: glows look odd on light surfaces, so they shrink to faint tints and elevation comes from the
+ * neutral soft shadows `--mw-lift` / `--mw-shadow` (components switch glow effects off under the light mode,
+ * see the mockup's "Light mode" block).
+ */
+[data-mw-theme="aurora"] {
+  color-scheme: dark;
+}
+
+[data-mw-theme="aurora"][data-mw-mode="light"],
+[data-mw-theme="aurora"][data-mw-mode="high-contrast-light"] {
+  color-scheme: light;
+
+  /* Surfaces */
+  --mw-bg: #efeff4;
+  --mw-panel: #fafafc;
+  --mw-panel2: #f4f4f8;
+  --mw-hover: #e8e8f0;
+
+  /* Lines */
+  --mw-border: rgba(20, 20, 45, 0.08);
+  --mw-border-strong: rgba(20, 20, 45, 0.15);
+
+  /* Text */
+  --mw-fg: #40404f;
+  --mw-fg-emph: #25252f;
+  --mw-muted: #67677c;
+  --mw-white: #fafafc;
+
+  /* Accent */
+  --mw-accent: #594afa;
+  --mw-accent-soft: rgba(91, 75, 255, 0.1);
+  --mw-accent-fg: var(--mw-white);
+
+  /* Palette */
+  --mw-c1: #3b6cf0;
+  --mw-c2: #7f45dd;
+  --mw-c3: #e0458f;
+  --mw-c4: #ce722c;
+  --mw-c5: #149b86;
+  /* tokens.css pins the dark gradient to fixed hues; light builds it from its own palette */
+  --mw-aurora: linear-gradient(90deg, var(--mw-c1), var(--mw-c2) 35%, var(--mw-c3) 65%, var(--mw-c4));
+  --mw-rb: var(--mw-c1), var(--mw-c2), var(--mw-c3), var(--mw-c4), var(--mw-c5), var(--mw-c1);
+
+  /* Text variants of palette colours that are too pale as text on light surfaces; the hue stays the palette's */
+  --mw-copper: color-mix(in srgb, var(--mw-c4) 65%, var(--mw-shade));
+
+  /* Fixed column / lane colours that need white text on their fill */
+  --mw-col-blocked: color-mix(in srgb, var(--mw-c3) 84%, var(--mw-shade));
+  --mw-lane-1: color-mix(in srgb, var(--mw-c1) 80%, var(--mw-shade));
+  --mw-lane-2: color-mix(in srgb, var(--mw-c2) 80%, var(--mw-shade));
+  --mw-lane-3: color-mix(in srgb, var(--mw-c4) 80%, var(--mw-shade));
+  --mw-lane-4: color-mix(in srgb, var(--mw-c5) 80%, var(--mw-shade));
+
+  /* Backdrop: faint glows, light dots, translucent nav */
+  --mw-glow-a: rgba(91, 140, 255, 0.06);
+  --mw-glow-b: rgba(255, 107, 181, 0.04);
+  --mw-dot: rgba(20, 20, 45, 0.05);
+  --mw-nav-bg: rgba(250, 250, 252, 0.8);
+
+  /* Semantic */
+  --mw-ok: #18774a;
+  --mw-warn: #975a00;
+  --mw-on-warn: var(--mw-white);
+  --mw-error: #c13434;
+  --mw-now: #0966c9;
+  --mw-on-now: var(--mw-white);
+  --mw-on-ok: var(--mw-white);
+  --mw-on-error: var(--mw-white);
+
+  /* Models and agents */
+  --mw-model-fable: #b28205;
+  --mw-model-opus: #8a5cf0;
+  --mw-model-sonnet: #2f74e0;
+  --mw-model-haiku: #149d6c;
+  --mw-agent-claude: #e0622f;
+  --mw-agent-codex: #0f9b83;
+
+  /* Elevation: neutral soft shadows instead of glows */
+  --mw-shade: #14142d;
+  --mw-shadow: 0 1px 2px color-mix(in srgb, var(--mw-shade) 5%, transparent),
+    0 10px 30px -14px color-mix(in srgb, var(--mw-shade) 18%, transparent);
+  --mw-lift: 0 1px 2px color-mix(in srgb, var(--mw-shade) 10%, transparent),
+    0 6px 16px -8px color-mix(in srgb, var(--mw-shade) 22%, transparent);
+  --mw-scrim: color-mix(in srgb, var(--mw-shade) 32%, transparent);
+}

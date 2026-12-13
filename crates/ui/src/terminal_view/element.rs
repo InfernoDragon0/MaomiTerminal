@@ -22,7 +22,7 @@ use maomi_term::{CellFlags, CursorShape, GridSnapshot, PtySession, TermMode, Ter
 
 use super::builtin;
 use super::images::{ImageCache, ImagePaint, layout_images};
-use super::input::{self, Link, LinkTarget, ReportButton, ReportKind};
+use super::input::{self, Link, LinkTarget, PathLink, ReportButton, ReportKind};
 use super::layout::{self, TextStyle, UnderlineKind};
 use super::smooth::SmoothScroll;
 use super::{TerminalView, TerminalViewEvent};
@@ -561,7 +561,10 @@ impl Element for TerminalElement {
                 } else {
                     self.colors.fg.to_hsla().opacity(0.4)
                 };
+                let rows_above = layout.snapshot.rows_above;
                 for (row, start, end) in link.segments() {
+                    let (start, end) =
+                        input::trim_blank(&layout.snapshot, rows_above + row, start, end);
                     let x = geometry.origin.x + geometry.cell_width * start as f32;
                     let y = layout.rows_top + line_height * (row as f32 + 1.) - px(2.);
                     let width = geometry.cell_width * (end - start) as f32;
@@ -668,32 +671,47 @@ impl TerminalElement {
                         if maomi_workbench::is_desktop_link(&url) {
                             _ = view
                                 .update(cx, |_, cx| cx.emit(TerminalViewEvent::OpenDeepLink(url)));
+                        } else if let Some(path) = crate::editor::file_url_path(&url) {
+                            // A file hyperlink opens like a path in the text does. A network
+                            // path is left alone: checking it would contact that server.
+                            if !crate::editor::is_network_path(&path) {
+                                let view = view.clone();
+                                probe(
+                                    vec![path.clone()],
+                                    &state,
+                                    window,
+                                    cx,
+                                    move |state, _, cx| {
+                                        if let Some(Some(is_dir)) = state.paths.get(&path) {
+                                            open_path(path, is_dir, None, &view, cx);
+                                        }
+                                    },
+                                );
+                            }
                         } else {
                             cx.open_url(&url);
                         }
                         return;
                     }
-                    if let Some(link) =
-                        input::path_at(&snapshot, row, col, session.cwd().as_deref())
-                        && let LinkTarget::Path(path) = link.target
-                    {
-                        let line = input::path_line_at(&snapshot, row, col);
-                        let known = state.borrow().paths.get(&path);
-                        match known {
-                            Some(Some(is_dir)) => open_path(path, is_dir, line, &view, cx),
-                            Some(None) => {}
-                            None => {
-                                let view = view.clone();
-                                probe(path, &state, window, cx, move |_, path, kind, _, cx| {
-                                    if let Some(is_dir) = kind {
-                                        open_path(path, is_dir, line, &view, cx);
-                                    }
-                                });
-                            }
-                        }
-                        if known != Some(None) {
+                    let candidates = input::paths_at(&snapshot, row, col, session.cwd().as_deref());
+                    let pick = pick_path(&state.borrow().paths, &candidates);
+                    match pick {
+                        PathPick::Found(i, is_dir) => {
+                            open_candidate(&candidates[i], is_dir, &view, cx);
                             return;
                         }
+                        PathPick::Unknown(paths) => {
+                            let view = view.clone();
+                            probe(paths, &state, window, cx, move |state, _, cx| {
+                                if let PathPick::Found(i, is_dir) =
+                                    pick_path(&state.paths, &candidates)
+                                {
+                                    open_candidate(&candidates[i], is_dir, &view, cx);
+                                }
+                            });
+                            return;
+                        }
+                        PathPick::Missing => {}
                     }
                 }
                 // A plain click on an inline image opens the large preview, also while the program
@@ -807,47 +825,48 @@ impl TerminalElement {
                     .then(|| {
                         let abs = snapshot.rows_above + row;
                         input::link_at(&snapshot, abs, col).or_else(|| {
-                            let link =
-                                input::path_at(&snapshot, abs, col, session.cwd().as_deref())?;
-                            let LinkTarget::Path(path) = &link.target else {
-                                return None;
-                            };
-                            match state.paths.get(path) {
-                                Some(kind) => kind.map(|_| link),
-                                None => {
-                                    awaiting = Some(link);
+                            let mut candidates =
+                                input::paths_at(&snapshot, abs, col, session.cwd().as_deref());
+                            match pick_path(&state.paths, &candidates) {
+                                PathPick::Found(i, _) => Some(candidates.swap_remove(i).0),
+                                PathPick::Unknown(paths) => {
+                                    awaiting = Some((candidates, paths));
                                     None
                                 }
+                                PathPick::Missing => None,
                             }
                         })
                     })
                     .flatten()
                     .map(|link| link.rebased(snapshot.rows_above));
-                let awaiting = awaiting.map(|link: Link| link.rebased(snapshot.rows_above));
-                state.awaiting_link = awaiting.clone();
+                let rows_above = snapshot.rows_above;
+                // The first candidate stands for the token while the checks run.
+                let token = awaiting
+                    .as_ref()
+                    .map(|(candidates, _): &(Vec<PathLink>, _)| {
+                        candidates[0].0.clone().rebased(rows_above)
+                    });
+                state.awaiting_link = token.clone();
                 if link != state.hovered_link {
                     state.hovered_link = link;
                     window.refresh();
                 }
                 drop(state);
-                if let Some(link) = awaiting
-                    && let LinkTarget::Path(path) = &link.target
-                    && !state_ref.borrow().paths.running.contains(path)
-                {
-                    let path = path.clone();
-                    probe(
-                        path,
-                        state_ref,
-                        window,
-                        cx,
-                        move |state, _, kind, window, _| {
+                if let Some((candidates, mut paths)) = awaiting {
+                    paths.retain(|path| !state_ref.borrow().paths.running.contains(path));
+                    if !paths.is_empty() {
+                        probe(paths, state_ref, window, cx, move |state, window, _| {
                             // Underline it if the pointer is still on it.
-                            if kind.is_some() && state.awaiting_link.as_ref() == Some(&link) {
-                                state.hovered_link = state.awaiting_link.take();
+                            if state.awaiting_link == token
+                                && let PathPick::Found(i, _) = pick_path(&state.paths, &candidates)
+                            {
+                                state.awaiting_link = None;
+                                state.hovered_link =
+                                    Some(candidates[i].0.clone().rebased(rows_above));
                                 window.refresh();
                             }
-                        },
-                    );
+                        });
+                    }
                 }
             });
         }
@@ -887,30 +906,84 @@ impl TerminalElement {
     }
 }
 
-/// Checks whether `path` exists on a background thread (a network path can take seconds),
-/// records it and calls `then` with `Some(is_dir)`, or None when it does not exist.
+/// Checks whether each of `paths` exists on a background thread (a network path can take
+/// seconds), records the answers in `state.paths` and calls `then`.
 fn probe(
-    path: PathBuf,
+    paths: Vec<PathBuf>,
     state: &Rc<RefCell<PaneState>>,
     window: &Window,
     cx: &mut App,
-    then: impl FnOnce(&mut PaneState, PathBuf, Option<bool>, &mut Window, &mut App) + 'static,
+    then: impl FnOnce(&mut PaneState, &mut Window, &mut App) + 'static,
 ) {
-    state.borrow_mut().paths.running.insert(path.clone());
+    state
+        .borrow_mut()
+        .paths
+        .running
+        .extend(paths.iter().cloned());
     let (state, handle) = (state.clone(), window.window_handle());
-    let check = path.clone();
-    let task = cx
-        .background_executor()
-        .spawn(async move { std::fs::metadata(&check).ok().map(|m| m.is_dir()) });
+    let task = cx.background_executor().spawn(async move {
+        paths
+            .into_iter()
+            .map(|path| {
+                let kind = std::fs::metadata(&path).ok().map(|m| m.is_dir());
+                (path, kind)
+            })
+            .collect::<Vec<_>>()
+    });
     cx.spawn(async move |cx| {
-        let kind = task.await;
+        let checked = task.await;
         _ = handle.update(cx, |_, window, cx| {
             let mut state = state.borrow_mut();
-            state.paths.insert(path.clone(), kind);
-            then(&mut state, path, kind, window, cx);
+            for (path, kind) in checked {
+                state.paths.insert(path, kind);
+            }
+            then(&mut state, window, cx);
         });
     })
     .detach();
+}
+
+/// What the existence checks say about the path candidates under the pointer.
+enum PathPick {
+    /// Index of the first candidate that exists, and whether it is a folder.
+    Found(usize, bool),
+    /// Candidates still to check before the answer is known.
+    Unknown(Vec<PathBuf>),
+    Missing,
+}
+
+/// Candidates are tried in order: one counts only once those before it are known to be missing.
+fn pick_path(probes: &PathProbes, candidates: &[PathLink]) -> PathPick {
+    let path = |(link, _): &PathLink| match &link.target {
+        LinkTarget::Path(path) => Some(path.clone()),
+        LinkTarget::Url(_) => None,
+    };
+    for (i, candidate) in candidates.iter().enumerate() {
+        match path(candidate).map(|path| probes.get(&path)) {
+            Some(Some(Some(is_dir))) => return PathPick::Found(i, is_dir),
+            Some(None) => {
+                let unknown = candidates[i..]
+                    .iter()
+                    .filter_map(path)
+                    .filter(|path| probes.get(path).is_none())
+                    .collect();
+                return PathPick::Unknown(unknown);
+            }
+            _ => {}
+        }
+    }
+    PathPick::Missing
+}
+
+fn open_candidate(
+    (link, line): &PathLink,
+    is_dir: bool,
+    view: &WeakEntity<TerminalView>,
+    cx: &mut App,
+) {
+    if let LinkTarget::Path(path) = &link.target {
+        open_path(path.clone(), is_dir, *line, view, cx);
+    }
 }
 
 /// A file opens in the code editor at `line` (or its default app); a folder goes to the pane,

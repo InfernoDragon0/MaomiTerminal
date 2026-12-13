@@ -1,0 +1,312 @@
+/*
+ * @maomi/ui design tokens: the single token layer every component uses.
+ *
+ * TOKEN NAMES ARE FROZEN at checkpoint I1 (values are not: skins tune them freely; new tokens may be added).
+ * Components use only `var(--mw-*)`, never raw colours and never `--vscode-*` directly.
+ *
+ * Skins are attribute-scoped so they can coexist (the preview page and the desktop app switch between them):
+ *   <html data-mw-theme="aurora"> + aurora.css  → Aurora: violet accent + aurora gradient (VS Code extension, desktop)
+ *   <html data-mw-theme="luxcat"> + luxcat.css  → "luxury cat" deep dark + gold (desktop app)
+ *   <html data-mw-theme="mochi"> + mochi.css    → warm greys + lavender-mauve accent (VS Code, desktop; new-install default)
+ * Aurora's dark values ARE the defaults below. Aurora light is `data-mw-theme="aurora" data-mw-mode="light"`
+ * (aurora.css). Light vs dark follows the host's `data-mw-mode`, never `prefers-color-scheme` (a webview's
+ * media query follows the OS, not the VS Code theme). `mountMaomi` sets both attributes from the host's
+ * ThemeInfo; a legacy `skin: "vscode"` is treated as Aurora. Put them on <html> so derived tokens resolve
+ * against the skin's base values.
+ *
+ * The defaults apply when no skin is loaded. `:where()` keeps specificity at 0 so any skin rule wins
+ * regardless of stylesheet order.
+ *
+ * Fixed colours: ok / warn / error / now, the column colours and the c1..c5 palette are fixed per theme and
+ * never follow the accent. No pure #fff / #000 anywhere: --mw-white is the lightest text-on-fill colour,
+ * --mw-shade the (tinted) base of every shadow and scrim.
+ *
+ * Contrast rules (enforced by `npm run contrast-check -w @maomi/ui`): body text 4.5:1 against every surface;
+ * semantic/jewel colours used as text 4.5:1; fills and graphics 3:1. Luxcat additionally keeps body text
+ * under 8:1 and emphasis under 10:1 (no glare on the warm dark).
+ */
+:where(:root, [data-mw-theme]) {
+  /* ---- Surfaces ------------------------------------------------------------------------------------ */
+  --mw-bg: #17171f; /* outermost app/page background */
+  --mw-panel: #1d1d26; /* primary surface: dashboard body, frames, tray popup, dialogs */
+  --mw-panel2: #24242e; /* raised surface: tab strip, stat tiles, account row, cards, permission panel, title bar, sidebar */
+  --mw-hover: #2d2d38; /* hover background for rows, menu items and quiet buttons; desktop sidebar active */
+  --mw-input-bg: var(--mw-panel2); /* sunken controls: text inputs, checkboxes */
+  --mw-code-bg: var(--mw-hover); /* command box in the permission panel, inline code */
+  --mw-track: var(--mw-hover); /* unfilled meter track, toggle "off" track, neutral chip background */
+
+  /* ---- Lines --------------------------------------------------------------------------------------- */
+  --mw-border: color-mix(in srgb, var(--mw-white) 7%, transparent); /* hairlines: table rows, card borders, separators */
+  --mw-border-strong: color-mix(in srgb, var(--mw-white) 13%, transparent); /* inputs, buttons, menus, drawers, dialogs */
+  --mw-border-trim: var(
+    --mw-border
+  ); /* decorative trim: frame edges, active tab underline, tile top edge, title/sidebar edges */
+  --mw-focus: var(--mw-accent); /* keyboard focus ring */
+
+  /* ---- Text ---------------------------------------------------------------------------------------- */
+  --mw-fg: #b8b8c4; /* body text, table cells, table headers */
+  --mw-fg-emph: #cfcfd6; /* bold values: tile values, meter %, session titles, costs */
+  --mw-fg-strong: var(--mw-fg-emph); /* strong body text: input values, totals row */
+  --mw-heading: var(--mw-fg-emph); /* headings: tab labels (active), section/chart titles, panel titles */
+  --mw-muted: #9898ac; /* secondary text: sub-labels, reset times, notes, inactive tabs, activity */
+  --mw-white: #ececf2; /* lightest text/glint on a coloured fill; the "no pure white" white */
+
+  /* ---- Accent -------------------------------------------------------------------------------------- */
+  --mw-accent: #9588f2; /* primary accent: meter fill, active chip/tab indicator, primary button, selected row */
+  --mw-accent-soft: rgba(149, 136, 242, 0.15); /* tinted accent background: selected row, user chat bubble, focus halo */
+  --mw-accent-fg: #17142e; /* text/icon on --mw-accent fills (mockup used --mw-white: 2.9:1, see contrast-check) */
+  --mw-accent-bright: color-mix(in srgb, var(--mw-accent) 88%, var(--mw-white)); /* highlight end of accent gradients and primary-button hover */
+  --mw-accent2: var(--mw-c2); /* secondary accent (rare: alternate series) */
+  --mw-accent3: var(--mw-c5); /* tertiary accent (rare: alternate series) */
+
+  /* ---- Palette: five fixed hues (rainbow, gradients, charts, workflow lanes); never the accent ------ */
+  --mw-c1: #6b93ef; /* blue */
+  --mw-c2: #ac7ef2; /* violet */
+  --mw-c3: #f07ab5; /* pink */
+  --mw-c4: #efa46b; /* orange */
+  --mw-c5: #4bc0ab; /* teal */
+  /* Signature gradient: logo, glow button, rules. The dark default keeps the original full-saturation hues on
+     purpose (it marks the one standout action) while c1..c5 are calmer; aurora.css (light) builds it from c1..c5. */
+  --mw-aurora: linear-gradient(90deg, #5b8cff, #aa71ff 35%, #ff6bb5 65%, #ffa25b);
+  /* Rainbow stops for a conic-gradient (workflow cards only; the closing stop repeats the first). Use as
+     `conic-gradient(from var(--ang), var(--mw-rb))`. */
+  --mw-rb: #5b8cff, #aa71ff, #ff6bb5, #ffa25b, #3ccfb4, #5b8cff;
+
+  /* ---- Backdrop glow (page background), dot grid and nav -------------------------------------------- */
+  --mw-glow-a: rgba(91, 140, 255, 0.16); /* top-left radial glow */
+  --mw-glow-b: rgba(255, 107, 181, 0.09); /* top-right radial glow */
+  --mw-dot: color-mix(in srgb, var(--mw-white) 4.5%, transparent); /* dot grid */
+  --mw-nav-bg: rgba(23, 23, 31, 0.74); /* translucent nav bar / menu sheet (blurred) */
+
+  /* ---- Jewel tones (fixed meanings, see PLAN.md "Luxury cat theme rules") -------------------------- */
+  --mw-copper: var(--mw-c4); /* weekly meter, cost tile, 75–90 % context, Haiku badge */
+  --mw-emerald: var(--mw-ok); /* running, Codex, sessions tile, Sonnet badge */
+  --mw-sapphire: var(--mw-now); /* waiting for permission, context tile, Opus badge */
+  --mw-plum: var(--mw-c2); /* Weekly Fable, model-specific rows, Fable badge */
+  --mw-wine: var(--mw-error); /* error, ≥ 90 % context */
+
+  /* ---- Semantic: fixed per theme, never derived from the accent ------------------------------------ */
+  --mw-ok: #58b789; /* success text/icons */
+  --mw-warn: #dea14c; /* warning fill: limit ≥ warn threshold, warning banners; also warning text */
+  --mw-on-warn: #1d1407; /* text on --mw-warn fills */
+  --mw-warn-fg: var(--mw-on-warn); /* legacy alias of --mw-on-warn */
+  --mw-error: #f07a7a; /* error text/icons */
+  --mw-now: #5ca3ed; /* "now": waiting for permission, the now column, ready/current highlights */
+  --mw-on-now: #0c1624; /* text on --mw-now fills */
+  --mw-on-ok: #0b1a12; /* text on --mw-ok fills (ok buttons, badges) */
+  --mw-on-error: #240909; /* text on --mw-error fills */
+
+  /* ---- Status bar (VS Code native status bar is host-drawn; used by previews/mockups only) ---------- */
+  --mw-statusbar: var(--mw-hover);
+  --mw-statusbar-fg: var(--mw-fg-emph);
+
+  /* ---- Derived: Agent HQ status colours (dot, legend, desktop title-bar dot) ------------------------ */
+  --mw-status-running: var(--mw-emerald); /* green: running */
+  --mw-status-permission: var(--mw-sapphire); /* blue: waiting for permission */
+  --mw-status-waiting: var(--mw-warn); /* amber: waiting for you */
+  --mw-status-idle: var(--mw-muted); /* grey: idle */
+  --mw-status-error: var(--mw-wine); /* red: error / rate limited */
+  --mw-status-done: var(--mw-status-idle); /* subagent finished (✓ badge background) */
+
+  /* ---- Derived: meters (values may be gradients; use as `background`) ------------------------------ */
+  --mw-meter-session: linear-gradient(90deg, var(--mw-accent), var(--mw-accent-bright)); /* Session · 5hr */
+  --mw-meter-weekly: var(--mw-accent); /* Weekly · 7 day */
+  --mw-meter-fable: var(--mw-accent); /* Weekly Fable */
+  --mw-meter-warn: var(--mw-warn); /* any limit meter at/above the warn threshold */
+  /* Context meter steps: fixed hexes, mirrored by the extension's hover/status-bar colours
+     (extension/src/hoverMarkdown.ts BAR_STEP_COLORS): change both together. */
+  --mw-ctx-1: #4caf50; /* context meter < 40 % (green) */
+  --mw-ctx-2: #cca700; /* context meter 40–60 % (yellow) */
+  --mw-ctx-3: #e0823d; /* context meter 60–80 % (orange) */
+  --mw-ctx-4: #f14c4c; /* context meter ≥ 80 % (red) */
+  --mw-ctx-ok: var(--mw-ctx-1); /* legacy alias of --mw-ctx-1 */
+  --mw-ctx-warn: var(--mw-ctx-3); /* legacy alias of --mw-ctx-3 */
+  --mw-ctx-danger: var(--mw-ctx-4); /* legacy alias of --mw-ctx-4 */
+
+  /* ---- Derived: Plans kanban board columns: fixed semantic, never the accent ------------------------ */
+  --mw-col-backlog: var(--mw-muted); /* Backlog: neutral grey */
+  --mw-col-progress: var(--mw-now); /* In progress: blue */
+  --mw-col-review: var(--mw-warn); /* Review: amber, the Agent HQ "waiting for you" colour */
+  --mw-col-blocked: var(--mw-c3); /* Blocked: pink/rose */
+  --mw-col-done: var(--mw-ok); /* Done: green */
+  --mw-board-backlog: var(--mw-col-backlog); /* column stripe on cards and column header */
+  --mw-board-in-progress: var(--mw-col-progress);
+  --mw-board-review: var(--mw-col-review);
+  --mw-board-blocked: var(--mw-col-blocked);
+  --mw-board-done: var(--mw-col-done);
+  --mw-board-backlog-soft: color-mix(
+    in srgb,
+    var(--mw-board-backlog) 8%,
+    var(--mw-panel2)
+  ); /* tint: column header / card background */
+  --mw-board-in-progress-soft: color-mix(in srgb, var(--mw-board-in-progress) 8%, var(--mw-panel2));
+  --mw-board-review-soft: color-mix(in srgb, var(--mw-board-review) 8%, var(--mw-panel2));
+  --mw-board-blocked-soft: color-mix(in srgb, var(--mw-board-blocked) 8%, var(--mw-panel2));
+  --mw-board-done-soft: color-mix(in srgb, var(--mw-board-done) 8%, var(--mw-panel2));
+  --mw-board-on-accent: var(--mw-on-now); /* text/icon on any --mw-board-<column> fill (count chip) */
+  --mw-board-review-badge: var(--mw-board-review); /* review count bubble (tab strip, sidebar): background */
+  --mw-board-review-badge-fg: var(--mw-board-on-accent); /* review count bubble: number */
+  --mw-board-progress-track: var(--mw-track); /* unfilled progress bar (card and plan) */
+  --mw-board-progress-plan: var(
+    --mw-meter-session
+  ); /* plan-level progress fill (same look as a Meter "progress") */
+  /* Card-level progress fill: the card's own column colour, var(--mw-board-<column>). */
+  --mw-board-selected: var(--mw-focus); /* border of the shown plan in the plan list (bright, B12) */
+  --mw-board-notes: var(--mw-accent2); /* "Project notes" row in the plan list: stripe (not a plan) */
+  --mw-board-notes-soft: color-mix(in srgb, var(--mw-board-notes) 10%, var(--mw-panel2)); /* its tint */
+
+  /* ---- Orchestrator view: fixed semantic blue (D62) ------------------------------------------------- */
+  /* Never built on --mw-accent: it is --mw-now in every skin. */
+  --mw-orch-blue: var(--mw-now); /* now column outline, ready cards, card refs, hover highlights */
+  --mw-orch-blue-fg: var(--mw-on-now); /* text/icon on --mw-orch-blue fills */
+  /* Ready cards: bright neutral, because blue reads as in progress and green as done */
+  --mw-orch-ready: var(--mw-fg-emph);
+  --mw-board-now: var(--mw-orch-blue); /* the "now" column (wave 0 / current session) */
+  --mw-board-now-soft: color-mix(in srgb, var(--mw-board-now) 8%, var(--mw-panel2)); /* its tint */
+
+  /* ---- Workflow lanes: fixed per theme, cycling by lane index (never the accent) ------------------------ */
+  --mw-lane-1: var(--mw-c1);
+  --mw-lane-2: var(--mw-c2);
+  --mw-lane-3: var(--mw-c4);
+  --mw-lane-4: var(--mw-c5);
+  --mw-lane-fg: var(--mw-on-now); /* text on a lane colour fill (lane tag, current stage) */
+
+  /* ---- Repo tab: fixed semantic git colours (never the accent) ------------------------------------- */
+  --mw-git-ahead: var(--mw-now); /* commits to push (↑) */
+  --mw-git-behind: var(--mw-warn); /* commits to pull (↓) */
+  --mw-git-staged: var(--mw-ok); /* staged changes */
+  --mw-git-unstaged: var(--mw-warn); /* modified, not staged */
+  --mw-git-untracked: var(--mw-muted); /* untracked files */
+  --mw-git-conflict: var(--mw-error); /* merge conflicts */
+  --mw-git-added: var(--mw-ok); /* A */
+  --mw-git-modified: var(--mw-warn); /* M, T */
+  --mw-git-deleted: var(--mw-error); /* D */
+  --mw-git-renamed: var(--mw-now); /* R, C */
+  /* Commit graph lanes, cycling by lane index (mockup order: blue, violet, teal, orange, pink). */
+  --mw-git-lane-1: var(--mw-c1);
+  --mw-git-lane-2: var(--mw-c2);
+  --mw-git-lane-3: var(--mw-c5);
+  --mw-git-lane-4: var(--mw-c4);
+  --mw-git-lane-5: var(--mw-c3);
+
+  /* ---- Repo tab, Board & issues: GitHub's own ProjectV2 option colours (fixed per theme, never the accent) --
+     `--mw-gh-<name>` is the solid colour (column dot, count text); `-bg` its tint (header, count badge).
+     Dark values = Primer dark; the light set is below. */
+  --mw-gh-gray: #9198a1;
+  --mw-gh-gray-bg: rgba(145, 152, 161, 0.15);
+  --mw-gh-blue: #58a6ff;
+  --mw-gh-blue-bg: rgba(56, 139, 253, 0.15);
+  --mw-gh-green: #3fb950;
+  --mw-gh-green-bg: rgba(46, 160, 67, 0.15);
+  --mw-gh-yellow: #d29922;
+  --mw-gh-yellow-bg: rgba(187, 128, 9, 0.15);
+  --mw-gh-orange: #f0883e;
+  --mw-gh-orange-bg: rgba(219, 109, 40, 0.15);
+  --mw-gh-red: #f85149;
+  --mw-gh-red-bg: rgba(248, 81, 73, 0.15);
+  --mw-gh-pink: #db61a2;
+  --mw-gh-pink-bg: rgba(219, 97, 162, 0.15);
+  --mw-gh-purple: #bc8cff;
+  --mw-gh-purple-bg: rgba(163, 113, 247, 0.15);
+
+  /* ---- Derived: charts ------------------------------------------------------------------------------ */
+  --mw-chart-bar: var(--mw-accent); /* tokens-per-day bars */
+  --mw-chart-bar-today: var(--mw-c2); /* today's bar */
+  --mw-chart-line: var(--mw-accent); /* context timeline line */
+  --mw-chart-ref: var(--mw-muted); /* dashed reference lines (200k), axis labels */
+  /* Categorical data colours (Analytics cost split + share bars). Skins may pin them to fixed values. */
+  --mw-viz-1: var(--mw-sapphire); /* input, share bars */
+  --mw-viz-2: var(--mw-copper); /* output */
+  --mw-viz-3: var(--mw-emerald); /* cache read */
+  --mw-viz-4: var(--mw-plum); /* cache write */
+
+  /* ---- Derived: model badges (thin outlines) and agent chips ---------------------------------------- */
+  --mw-model-fable: #e2ba5e;
+  --mw-model-opus: #b698f3;
+  --mw-model-sonnet: #6ba0ef;
+  --mw-model-haiku: #4bc096;
+  --mw-model-other: var(--mw-border-strong);
+  --mw-agent-claude: #ef916b; /* "Claude Code" chip */
+  --mw-agent-codex: var(--mw-c5); /* "Codex" chip */
+  --mw-agent-both: var(--mw-plum); /* "Both" chip */
+
+  /* ---- Elevation: shadows and scrims come from --mw-shade (a tinted near-black), never rgba(0,0,0) -- */
+  --mw-shade: #08080d; /* base of every shadow and scrim */
+  --mw-shadow: 0 1px 0 color-mix(in srgb, var(--mw-white) 4%, transparent) inset,
+    0 10px 30px -12px color-mix(in srgb, var(--mw-shade) 60%, transparent); /* tiles, cards, toasts */
+  --mw-shadow-pop: 0 18px 40px -14px color-mix(in srgb, var(--mw-shade) 55%, transparent); /* menus, popovers, select lists */
+  --mw-shadow-drawer: -20px 0 50px -20px color-mix(in srgb, var(--mw-shade) 60%, transparent); /* side drawer, left edge */
+  --mw-scrim: color-mix(in srgb, var(--mw-shade) 42%, transparent); /* behind drawers, dialogs, the nav sheet */
+  --mw-lift: 0 0 0 0 transparent; /* light-mode soft shadow that replaces glows; nothing in dark skins */
+
+  /* ---- Stacking: one scale for every positioned layer (toast sits above everything) ----------------- */
+  --mw-z-base: 1; /* in-flow layering inside a component (tab pill, chart overlay) */
+  --mw-z-sticky: 10; /* sticky headers, settings sub-nav */
+  --mw-z-nav: 50; /* top nav bar */
+  --mw-z-menu-scrim: 55; /* scrim under the narrow-width nav sheet */
+  --mw-z-menu: 60; /* dropdowns, popovers, the move menu, the nav sheet */
+  --mw-z-scrim: 70; /* drawer scrim */
+  --mw-z-drawer: 80; /* side drawers */
+  --mw-z-dialog: 90; /* modal dialogs (their scrim included) */
+  --mw-z-popover: 95; /* CustomSelect lists (teleported to <body>): above any drawer or dialog they open from */
+  --mw-z-toast: 100; /* toasts: above drawers, scrims and dialogs */
+
+  /* ---- Shape, type --------------------------------------------------------------------------------- */
+  --mw-radius: 4px; /* cards, tiles, inputs, buttons */
+  --mw-radius-lg: 6px; /* frames, popups, windows */
+  --mw-radius-pill: 12px; /* chips, badges */
+  --mw-radius-ctl: 9px; /* v2 controls: buttons, fields, select triggers, segmented controls */
+  --mw-radius-pop: 12px; /* v2 popovers: select lists, menus, toasts */
+  --mw-radius-card: 16px; /* v2 cards (mockup `.card`): Agent HQ session cards, the session drawer's run card */
+  --mw-radius-card-sm: 12px; /* v2 cards inside a card or drawer: stat strip, tiles, lanes, dock prompts */
+  /* The host's UI font leads; Segoe UI Variable is only the fallback outside VS Code (preview, desktop). */
+  --mw-font: var(
+    --vscode-font-family,
+    "Segoe UI Variable Text",
+    "Segoe UI",
+    -apple-system,
+    BlinkMacSystemFont,
+    system-ui,
+    sans-serif
+  );
+  --mw-font-display: var(
+    --vscode-font-family,
+    "Segoe UI Variable Display",
+    "Segoe UI",
+    -apple-system,
+    BlinkMacSystemFont,
+    system-ui,
+    sans-serif
+  ); /* headings */
+  --mw-font-mono: var(
+    --vscode-editor-font-family,
+    "Cascadia Code",
+    Consolas,
+    "Cascadia Mono",
+    "SF Mono",
+    Menlo,
+    monospace
+  );
+  --mw-font-size: var(--vscode-font-size, 13px); /* base size; components scale from it */
+}
+
+/* GitHub's light palette for the Board & issues colours (Primer light). Aurora light only, like aurora.css. */
+[data-mw-theme="aurora"][data-mw-mode="light"],
+[data-mw-theme="aurora"][data-mw-mode="high-contrast-light"] {
+  --mw-gh-gray: #59636e;
+  --mw-gh-gray-bg: #eaeef2;
+  --mw-gh-blue: #0969da;
+  --mw-gh-blue-bg: #ddf4ff;
+  --mw-gh-green: #1a7f37;
+  --mw-gh-green-bg: #dafbe1;
+  --mw-gh-yellow: #9a6700;
+  --mw-gh-yellow-bg: #fff8c5;
+  --mw-gh-orange: #bc4c00;
+  --mw-gh-orange-bg: #fff1e5;
+  --mw-gh-red: #cf222e;
+  --mw-gh-red-bg: #ffebe9;
+  --mw-gh-pink: #bf3989;
+  --mw-gh-pink-bg: #ffeff7;
+  --mw-gh-purple: #8250df;
+  --mw-gh-purple-bg: #fbefff;
+}

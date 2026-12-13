@@ -17,11 +17,14 @@ maomi-ssh.workspace = true
 maomi-workbench.workspace = true
 maomi-git.workspace = true
 maomi-chat.workspace = true
+maomi-remote.workspace = true
 # Tool result images in Claude tabs arrive as base64.
 base64.workspace = true
 # Git paths are raw bytes (maomi-git's status and ops take BString).
 bstr = "1.13"
 zeroize = "1"
+# Pairing QR code for Settings > Remote (MIT OR Apache-2.0); drawn as GPUI quads, so no image features.
+qrcode = { version = "0.14", default-features = false }
 async-channel.workspace = true
 anyhow.workspace = true
 sysinfo.workspace = true

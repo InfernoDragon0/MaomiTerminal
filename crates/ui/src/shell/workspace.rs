@@ -145,6 +145,8 @@ impl Workspace {
             cx.observe_global_in::<settings::Settings>(window, |ws, _, cx| ws.apply_settings(cx)),
             cx.observe_window_appearance(window, |_, _, cx| settings::sync_system_theme(cx)),
             cx.observe_global::<updates::Updates>(|_, cx| cx.notify()),
+            // The title bar's remote pill follows the server and its connected phones.
+            cx.observe_global::<super::remote::RemoteControl>(|_, cx| cx.notify()),
             cx.observe(&this.card_drawer, |_, _, cx| cx.notify()),
             cx.subscribe(&this.card_drawer, |ws, _, _: &CloseDrawer, cx| {
                 ws.set_board_card(None, cx)
@@ -513,6 +515,18 @@ impl Workspace {
         self.active = self.tabs.len() - 1;
         self.focus_pane(&pane, window, cx);
         cx.notify();
+    }
+
+    /// A Claude tab in `cwd` asked for by a paired phone (`remote.rs` checked the folder); returns its chat.
+    pub(super) fn open_remote_chat(
+        &mut self,
+        cwd: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<super::chat::ChatPanel>> {
+        self.new_tab_in(Some(cwd), NewPane::Claude, window, cx);
+        self.focused_pane()
+            .and_then(|pane| pane.read(cx).chat().cloned())
     }
 
     fn active_tab(&self) -> Option<&Tab> {
@@ -1534,6 +1548,7 @@ impl Workspace {
             ),
             _ => None,
         };
+        let remote_pill = remote_pill(p, cx);
         let mode_enabled = theme.mode_toggle_enabled();
         let mode_icon = if theme.effective_mode() == Mode::Dark {
             IconName::Moon
@@ -1584,6 +1599,7 @@ impl Workspace {
                 .child(self.render_shell_menu(cx))
                 .child(div().flex_1().min_w(px(8.)))
                 .when_some(update_pill, |d, pill| d.child(pill))
+                .child(remote_pill)
                 .child(
                     div()
                         .flex()
@@ -2446,6 +2462,93 @@ impl Render for Workspace {
 
 /// Starting width of the Files dock; its edge drags between the drawer's limits.
 const FILES_WIDTH: f32 = 260.;
+
+/// The title bar's remote control switch. It also shows how many phones are connected, so a phone driving
+/// the chats is never invisible.
+fn remote_pill(p: &Palette, cx: &App) -> gpui_kit::Stateful<gpui_kit::Div> {
+    use super::remote::{self, ServerState};
+    use gpui_kit::assets::IconName as AssetIcon;
+
+    let state = remote::state(cx);
+    let connected: Vec<String> = remote::devices(cx)
+        .into_iter()
+        .filter(|d| d.connected)
+        .map(|d| d.name)
+        .collect();
+    let waiting = remote::pairing_requests(cx).len();
+    let enabled = settings::config(cx).remote.enabled;
+
+    let (label, color, tooltip): (String, gpui_kit::Hsla, String) = match &state {
+        ServerState::Off => (
+            "Remote".into(),
+            p.muted.to_hsla(),
+            "Remote control is off. Click to turn it on.".into(),
+        ),
+        ServerState::Starting => (
+            "Remote".into(),
+            p.muted.to_hsla(),
+            "Remote control is starting.".into(),
+        ),
+        ServerState::Failed(why) => (
+            "Remote".into(),
+            p.err.to_hsla(),
+            format!("Remote control did not start: {why}. Click to turn it off."),
+        ),
+        ServerState::Running if waiting > 0 => (
+            "Allow?".into(),
+            p.warn.to_hsla(),
+            "A phone asks to pair. Answer in its toast or in Settings > Remote. Click to turn remote control off."
+                .into(),
+        ),
+        ServerState::Running if !connected.is_empty() => (
+            match connected.len() {
+                1 => "1 phone".into(),
+                n => format!("{n} phones"),
+            },
+            p.ok.to_hsla(),
+            format!(
+                "Connected: {}. Click to turn remote control off and disconnect.",
+                connected.join(", ")
+            ),
+        ),
+        ServerState::Running => (
+            "Remote".into(),
+            p.accent.to_hsla(),
+            "Remote control is on; no phone is connected. Click to turn it off.".into(),
+        ),
+    };
+    let on = enabled && !matches!(state, ServerState::Off);
+    let (hover, emph) = (p.surface_2.to_hsla(), p.fg_emph.to_hsla());
+    div()
+        .id("remote-pill")
+        // Occluding keeps clicks away from the title bar's drag area (see the tab buttons).
+        .occlude()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(5.))
+        .h(px(24.))
+        .px(px(9.))
+        .rounded(px(12.))
+        .text_size(px(12.))
+        .text_color(color)
+        .border_1()
+        .map(|d| {
+            if on {
+                d.border_color(color).bg(color.opacity(0.12))
+            } else {
+                d.border_color(p.line.to_hsla())
+                    .hover(move |s| s.bg(hover).text_color(emph))
+            }
+        })
+        .cursor_pointer()
+        .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+        .on_click(move |_, _, cx| {
+            settings::update_config(cx, |c| c.remote.enabled = !enabled);
+        })
+        .child(Icon::new(AssetIcon::Smartphone).size(px(13.)))
+        .child(label)
+}
 
 fn title_button(
     id: &'static str,

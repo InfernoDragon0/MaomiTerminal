@@ -45,6 +45,7 @@ maomi-ssh = { path = "crates/ssh" }
 maomi-workbench = { path = "crates/workbench" }
 maomi-git = { path = "crates/git" }
 maomi-chat = { path = "crates/chat" }
+maomi-remote = { path = "crates/remote" }
 
 [workspace.lints.rust]
 # maomi-term may opt out later (PTY / OS handles); give it its own [lints] table when it does.

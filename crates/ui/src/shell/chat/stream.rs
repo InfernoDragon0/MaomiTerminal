@@ -5,6 +5,7 @@
 //! Rows are drawn from a [`Stream`] snapshot because the virtual list renders them outside
 //! the panel's own context; clicks reach the panel through its weak handle.
 
+use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -192,8 +193,13 @@ impl Stream {
             }
             Item::Row(Row::Gap { label, .. }) => self.divider(label),
             Item::Row(Row::You {
-                key, at, text, via, ..
-            }) => self.you(key, *at, text, *via),
+                key,
+                at,
+                text,
+                via,
+                from,
+                ..
+            }) => self.you(key, *at, text, *via, from.as_deref()),
             Item::Row(Row::Turn {
                 key,
                 at,
@@ -266,7 +272,7 @@ impl Stream {
             .into_any_element()
     }
 
-    fn you(&self, key: &str, at: u64, text: &str, via: Via) -> AnyElement {
+    fn you(&self, key: &str, at: u64, text: &str, via: Via, from: Option<&str>) -> AnyElement {
         let p = self.p;
         let queued = via == Via::Queued;
         let bubble = div()
@@ -307,6 +313,12 @@ impl Stream {
                             _ = this.update(cx, |chat, cx| chat.cancel_queued(at, window, cx));
                         }),
                 )
+                .into_any_element()
+        } else if let Some(device) = from {
+            // Marked so a phone driving the chat (or a stolen cookie) never passes as the desktop user.
+            div()
+                .text_color(p.warn.to_hsla())
+                .child(format!("From phone \u{201c}{device}\u{201d} · {}", format::hm(at)))
                 .into_any_element()
         } else {
             div()
@@ -1088,10 +1100,19 @@ impl Stream {
             parts.push(div().child(view).into_any_element());
             md.clear();
         };
-        for (i, chunk) in text.split('`').enumerate() {
+        let text = tick_image_paths(text);
+        let chunks: Vec<&str> = text.split('`').collect();
+        let mut in_brackets = false;
+        for (i, chunk) in chunks.iter().copied().enumerate() {
             if i % 2 == 1
                 && let Some((path, image)) = self.loaded_image(chunk)
             {
+                // `(renders/shot.png)`: the brackets go away with the path.
+                in_brackets =
+                    md.ends_with('(') && chunks.get(i + 1).is_some_and(|c| c.starts_with(')'));
+                if in_brackets {
+                    md.pop();
+                }
                 flush(&mut md, &mut parts);
                 parts.push(self.shot(image, Some(path)));
                 skip_tick = true;
@@ -1100,7 +1121,10 @@ impl Stream {
             if i > 0 && !std::mem::take(&mut skip_tick) {
                 md.push('`');
             }
-            md.push_str(chunk);
+            md.push_str(match std::mem::take(&mut in_brackets) {
+                true => &chunk[1..],
+                false => chunk,
+            });
         }
         flush(&mut md, &mut parts);
         div()
@@ -1885,8 +1909,76 @@ pub(super) fn file_image_key(path: &std::path::Path) -> String {
     format!("file:{}", path.display())
 }
 
-/// Image files (PNG, JPEG, GIF, WebP) named in `text`'s code spans, resolved against `cwd`.
+/// Whether `path` ends like a picture the chat can show (PNG, JPEG, GIF, WebP).
+fn is_image_name(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    [".png", ".jpg", ".jpeg", ".gif", ".webp"]
+        .iter()
+        .any(|e| lower.ends_with(e))
+}
+
+/// `text` with the image paths Claude wrote as plain words (`renders/shot.png`) put in code
+/// spans, so they link and preview like the ones written in backticks.
+fn tick_image_paths(text: &str) -> Cow<'_, str> {
+    let mut out = String::with_capacity(text.len() + 8);
+    let mut changed = false;
+    // Odd chunks between backticks are code already.
+    for (i, chunk) in text.split('`').enumerate() {
+        if i > 0 {
+            out.push('`');
+        }
+        if i % 2 == 1 {
+            out.push_str(chunk);
+            continue;
+        }
+        let mut rest = chunk;
+        while !rest.is_empty() {
+            let word = rest
+                .find(|c: char| !c.is_whitespace())
+                .unwrap_or(rest.len());
+            out.push_str(&rest[..word]);
+            rest = &rest[word..];
+            let (token, tail) = rest.split_at(rest.find(char::is_whitespace).unwrap_or(rest.len()));
+            rest = tail;
+            match bare_image_path(token) {
+                Some((start, end)) => {
+                    out.push_str(&token[..start]);
+                    out.push('`');
+                    out.push_str(&token[start..end]);
+                    out.push('`');
+                    out.push_str(&token[end..]);
+                    changed = true;
+                }
+                None => out.push_str(token),
+            }
+        }
+    }
+    if changed {
+        Cow::Owned(out)
+    } else {
+        Cow::Borrowed(text)
+    }
+}
+
+/// Where the image path sits in a word, without the punctuation around it. Web addresses and
+/// markdown links (`[shot](a/b.png)`) are left alone.
+fn bare_image_path(token: &str) -> Option<(usize, usize)> {
+    let core = token.trim_start_matches(['(', '[', '"', '\'', '<', '*']);
+    let start = token.len() - core.len();
+    let core = core.trim_end_matches([')', ']', '"', '\'', '>', '.', ',', ';', ':', '!', '?', '*']);
+    let ok = is_image_name(core)
+        && core.contains(['/', '\\'])
+        && !core.contains("://")
+        && !core.contains("](")
+        && !core.contains('*')
+        && file_ref(core).is_some();
+    ok.then_some((start, start + core.len()))
+}
+
+/// Image files (PNG, JPEG, GIF, WebP) `text` names, in code spans or as plain words, resolved
+/// against `cwd`.
 pub(super) fn image_paths(text: &str, cwd: &std::path::Path) -> Vec<PathBuf> {
+    let text = tick_image_paths(text);
     let mut out: Vec<PathBuf> = Vec::new();
     for (i, chunk) in text.split('`').enumerate() {
         if i % 2 == 0 {
@@ -1895,11 +1987,7 @@ pub(super) fn image_paths(text: &str, cwd: &std::path::Path) -> Vec<PathBuf> {
         let Some((path, _)) = file_ref(chunk) else {
             continue;
         };
-        let lower = path.to_ascii_lowercase();
-        let image = [".png", ".jpg", ".jpeg", ".gif", ".webp"]
-            .iter()
-            .any(|e| lower.ends_with(e));
-        if !image || path.split(['/', '\\']).any(|part| part == "..") {
+        if !is_image_name(&path) || path.split(['/', '\\']).any(|part| part == "..") {
             continue;
         }
         let full = cwd.join(&path);
@@ -1911,4 +1999,48 @@ pub(super) fn image_paths(text: &str, cwd: &std::path::Path) -> Vec<PathBuf> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bare_image_paths_get_code_spans() {
+        assert_eq!(
+            tick_image_paths("Rose closet (models/props/06c_rose.png) and **out/a.JPG**."),
+            "Rose closet (`models/props/06c_rose.png`) and **`out/a.JPG`**."
+        );
+        assert_eq!(
+            tick_image_paths(r"saved C:\shots\paw.webp, done"),
+            r"saved `C:\shots\paw.webp`, done"
+        );
+    }
+
+    #[test]
+    fn other_text_keeps_its_shape() {
+        for text in [
+            "already `models/a.png` here",
+            "see https://example.com/a.png",
+            "a [shot](renders/a.png) and ![alt text](renders/b.png)",
+            "```\nrenders/a.png\n```",
+            "just shot.png and renders/*.png",
+            "code in src/main.rs",
+        ] {
+            assert!(matches!(tick_image_paths(text), Cow::Borrowed(_)), "{text}");
+        }
+    }
+
+    #[test]
+    fn image_paths_cover_both_spellings() {
+        let cwd = std::path::Path::new("/work");
+        assert_eq!(
+            image_paths(
+                "one (renders/a.png), two `renders/b.gif`, again renders/a.png",
+                cwd
+            ),
+            [cwd.join("renders/a.png"), cwd.join("renders/b.gif")]
+        );
+        assert!(image_paths("up ../secret/a.png", cwd).is_empty());
+    }
 }

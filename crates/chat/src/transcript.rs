@@ -13,7 +13,8 @@ use std::fs::File;
 use std::io::{Read as _, Seek as _, SeekFrom};
 use std::path::{Path, PathBuf};
 
-use serde_json::{Map, Value};
+use serde::{Deserialize, Serialize, Serializer};
+use serde_json::{Map, Value, json};
 
 /// Preview length of prompts, thinking, subagent prompts and summaries (chars).
 pub const PREVIEW_CHARS: usize = 2000;
@@ -36,41 +37,46 @@ type Obj = Map<String, Value>;
 
 /// Where one heavy block lives: its line's byte offset, the block index in `message.content`
 /// (-1 = the user message's joined text) and which part.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Ref {
     pub offset: u64,
     pub block: i64,
     pub part: Part,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub uuid: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Part {
     Content,
     Input,
     Prompt,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum ToolStatus {
     Ok,
     Error,
     Pending,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ImageMeta {
     pub media_type: String,
     pub bytes: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ToolResult {
     pub preview: String,
     pub truncated: bool,
     pub bytes: u64,
     pub at: u64,
     pub r#ref: Ref,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub images: Vec<ImageMeta>,
 }
 
@@ -84,7 +90,8 @@ pub struct Question {
     pub notes: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum NoticeSource {
     Command,
     System,
@@ -93,7 +100,8 @@ pub enum NoticeSource {
     Task,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum NoticeLevel {
     Info,
     Warning,
@@ -213,6 +221,211 @@ pub struct Block {
 pub enum BlockImage {
     Data { media_type: String, data: String },
     Omitted { media_type: String, bytes: u64 },
+}
+
+// JSON for the phone web client: the shapes of AgentSummary's TypeScript `TranscriptPage`,
+// `TranscriptEntry` and `TranscriptBlock` (crates/remote/web/src/core/types.ts). Optional fields
+// are left out when unset, never written as null (only `prevCursor` is null at the file start).
+
+fn put<T: Serialize>(o: &mut Obj, key: &str, v: Option<T>) {
+    if let Some(v) = v {
+        o.insert(key.to_owned(), json!(v));
+    }
+}
+
+fn question_json(q: &Question) -> Value {
+    let options: Vec<Value> = q
+        .options
+        .iter()
+        .map(|(label, description)| {
+            let mut o = Obj::new();
+            o.insert("label".into(), json!(label));
+            put(
+                &mut o,
+                "description",
+                Some(description).filter(|d| !d.is_empty()),
+            );
+            Value::Object(o)
+        })
+        .collect();
+    let mut o = Obj::new();
+    o.insert("question".into(), json!(q.question));
+    put(&mut o, "header", Some(&q.header).filter(|h| !h.is_empty()));
+    o.insert("options".into(), Value::Array(options));
+    o.insert("multiSelect".into(), json!(q.multi_select));
+    put(&mut o, "answer", q.answer.as_ref());
+    put(&mut o, "notes", q.notes.as_ref());
+    Value::Object(o)
+}
+
+fn entry_json(e: &Entry) -> Value {
+    let mut o = Obj::new();
+    let m = &e.meta;
+    o.insert("key".into(), json!(m.key));
+    o.insert("at".into(), json!(m.at));
+    put(&mut o, "uuid", m.uuid.as_ref());
+    put(&mut o, "sidechain", m.sidechain.then_some(true));
+    put(&mut o, "outputTokens", m.output_tokens);
+    put(&mut o, "model", m.model.as_ref());
+    put(&mut o, "effort", m.effort.as_ref());
+    let kind = match &e.kind {
+        Kind::User {
+            text,
+            truncated,
+            images,
+            r#ref,
+        } => {
+            o.insert("text".into(), json!(text));
+            o.insert("truncated".into(), json!(truncated));
+            put(&mut o, "images", Some(images).filter(|i| !i.is_empty()));
+            put(&mut o, "ref", r#ref.as_ref());
+            "user"
+        }
+        Kind::Assistant {
+            text,
+            truncated,
+            refs,
+        } => {
+            o.insert("text".into(), json!(text));
+            o.insert("truncated".into(), json!(truncated));
+            put(&mut o, "refs", Some(refs).filter(|r| !r.is_empty()));
+            "assistant"
+        }
+        Kind::Thinking {
+            text,
+            truncated,
+            empty,
+            r#ref,
+        } => {
+            o.insert("text".into(), json!(text));
+            o.insert("truncated".into(), json!(truncated));
+            o.insert("empty".into(), json!(empty));
+            put(&mut o, "ref", r#ref.as_ref());
+            "thinking"
+        }
+        Kind::Tool(t) => {
+            o.insert("id".into(), json!(t.id));
+            o.insert("status".into(), json!(t.status));
+            put(&mut o, "result", t.result.as_ref());
+            o.insert("inputRef".into(), json!(t.input_ref));
+            if let Some(sub) = &t.subagent {
+                put(&mut o, "description", t.description.as_ref());
+                put(&mut o, "agentType", sub.agent_type.as_ref());
+                o.insert("prompt".into(), json!(sub.prompt));
+                o.insert("promptTruncated".into(), json!(sub.prompt_truncated));
+                // The web client needs a ref here; the call's input is the nearest one.
+                o.insert(
+                    "promptRef".into(),
+                    json!(sub.prompt_ref.as_ref().unwrap_or(&t.input_ref)),
+                );
+                put(&mut o, "agentId", sub.agent_id.as_ref());
+                put(&mut o, "durationMs", sub.duration_ms);
+                put(&mut o, "tokens", sub.tokens);
+                put(&mut o, "toolUses", sub.tool_uses);
+                "subagent"
+            } else if !t.questions.is_empty() {
+                let qs: Vec<Value> = t.questions.iter().map(question_json).collect();
+                o.insert("questions".into(), Value::Array(qs));
+                "question"
+            } else {
+                o.insert("name".into(), json!(t.name));
+                o.insert("input".into(), json!(t.input));
+                put(&mut o, "description", t.description.as_ref());
+                put(&mut o, "path", t.path.as_ref());
+                put(&mut o, "added", t.added);
+                put(&mut o, "removed", t.removed);
+                put(&mut o, "lines", t.lines);
+                put(&mut o, "hits", t.hits);
+                "tool"
+            }
+        }
+        Kind::Notice {
+            source,
+            level,
+            text,
+            truncated,
+            tool_use_id,
+        } => {
+            o.insert("source".into(), json!(source));
+            o.insert("level".into(), json!(level));
+            o.insert("text".into(), json!(text));
+            o.insert("truncated".into(), json!(truncated));
+            put(&mut o, "toolUseId", tool_use_id.as_ref());
+            "notice"
+        }
+        Kind::Compaction {
+            summary,
+            truncated,
+            r#ref,
+            trigger,
+            pre_tokens,
+        } => {
+            put(&mut o, "summary", summary.as_ref());
+            o.insert("truncated".into(), json!(truncated));
+            put(&mut o, "ref", r#ref.as_ref());
+            put(&mut o, "trigger", trigger.as_ref());
+            put(&mut o, "preTokens", *pre_tokens);
+            "compaction"
+        }
+    };
+    o.insert("kind".into(), json!(kind));
+    Value::Object(o)
+}
+
+impl Serialize for Entry {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        entry_json(self).serialize(s)
+    }
+}
+
+impl Serialize for Page {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        json!({
+            "entries": self.entries,
+            "prevCursor": self.prev_cursor,
+            "fileBytes": self.file_bytes,
+        })
+        .serialize(s)
+    }
+}
+
+impl Serialize for BlockImage {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match self {
+            BlockImage::Data { media_type, data } => {
+                json!({ "mediaType": media_type, "data": data })
+            }
+            BlockImage::Omitted { media_type, bytes } => {
+                json!({ "mediaType": media_type, "omittedBytes": bytes })
+            }
+        }
+        .serialize(s)
+    }
+}
+
+/// The `{"ok":true,…}` arm of the web client's `TranscriptBlock`.
+impl Serialize for Block {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let mut o = Obj::new();
+        o.insert("ok".into(), json!(true));
+        o.insert("text".into(), json!(self.text));
+        o.insert("truncated".into(), json!(self.truncated));
+        o.insert("bytes".into(), json!(self.bytes));
+        put(
+            &mut o,
+            "images",
+            Some(&self.images).filter(|i| !i.is_empty()),
+        );
+        Value::Object(o).serialize(s)
+    }
+}
+
+/// A [`read_block`] answer as the web client's `TranscriptBlock`: the block, or `{"ok":false,"error"}`.
+pub fn block_json(result: &Result<Block, String>) -> Value {
+    match result {
+        Ok(block) => json!(block),
+        Err(error) => json!({ "ok": false, "error": error }),
+    }
 }
 
 /// `f:\Code\my_app` → `f--Code-my-app`: every char outside `[A-Za-z0-9]` becomes `-`.
@@ -1836,6 +2049,335 @@ mod tests {
         assert!(other.len() < whole.len());
         let h = crate::board::handoff_call(name, &whole).unwrap();
         assert_eq!(h.done.len(), 40);
+    }
+
+    fn r(offset: u64, block: i64, part: Part) -> Ref {
+        Ref {
+            offset,
+            block,
+            part,
+            uuid: Some("u".into()),
+        }
+    }
+
+    fn meta(key: &str) -> Meta {
+        Meta {
+            key: key.into(),
+            at: 1000,
+            ..Meta::default()
+        }
+    }
+
+    fn plain_tool(id: &str, name: &str) -> Tool {
+        Tool {
+            id: id.into(),
+            name: name.into(),
+            status: ToolStatus::Pending,
+            result: None,
+            input_ref: r(10, 1, Part::Input),
+            input: "x".into(),
+            description: None,
+            path: None,
+            added: None,
+            removed: None,
+            lines: None,
+            hits: None,
+            questions: Vec::new(),
+            subagent: None,
+        }
+    }
+
+    /// Fixture: the JSON the web client's `TranscriptPage` type describes, one entry per shape.
+    #[test]
+    fn page_serializes_like_the_web_client_reads_it() {
+        let mut full = meta("u1:0");
+        full.uuid = Some("u1".into());
+        full.sidechain = true;
+        full.output_tokens = Some(40);
+        full.model = Some("claude-opus-5-5".into());
+        full.effort = Some("high".into());
+        let mut read = plain_tool("t1", "Read");
+        read.status = ToolStatus::Ok;
+        read.path = Some("C:\\p\\a.rs".into());
+        read.lines = Some(212);
+        read.description = Some("look".into());
+        read.result = Some(ToolResult {
+            preview: "1 fn".into(),
+            truncated: false,
+            bytes: 4,
+            at: 1500,
+            r#ref: r(11, 0, Part::Content),
+            images: vec![ImageMeta {
+                media_type: "image/png".into(),
+                bytes: 2048,
+            }],
+        });
+        let mut edit = plain_tool("t2", "Edit");
+        edit.status = ToolStatus::Error;
+        edit.added = Some(3);
+        edit.removed = Some(0);
+        edit.hits = Some(1);
+        let mut ask = plain_tool("t3", "AskUserQuestion");
+        ask.questions = vec![
+            Question {
+                question: "Which?".into(),
+                header: "Pick".into(),
+                options: vec![("A".into(), "first".into()), ("B".into(), String::new())],
+                multi_select: true,
+                answer: Some("A".into()),
+                notes: Some("because".into()),
+            },
+            Question {
+                question: "Bare?".into(),
+                header: String::new(),
+                options: Vec::new(),
+                multi_select: false,
+                answer: None,
+                notes: None,
+            },
+        ];
+        let mut agent = plain_tool("t4", "Agent");
+        agent.description = Some("Find uses".into());
+        agent.subagent = Some(Subagent {
+            agent_type: Some("Explore".into()),
+            prompt: "Find it".into(),
+            prompt_truncated: true,
+            prompt_ref: Some(r(12, 0, Part::Prompt)),
+            agent_id: Some("abc".into()),
+            duration_ms: Some(6000),
+            tokens: Some(31_700),
+            tool_uses: Some(2),
+        });
+        let mut bare_agent = plain_tool("t5", "Task");
+        bare_agent.subagent = Some(Subagent::default());
+        let entry = |meta, kind| Entry { meta, kind };
+        let page = Page {
+            entries: vec![
+                entry(
+                    full,
+                    Kind::User {
+                        text: "hi".into(),
+                        truncated: true,
+                        images: vec![ImageMeta {
+                            media_type: "image/png".into(),
+                            bytes: 9,
+                        }],
+                        r#ref: Some(r(1, -1, Part::Content)),
+                    },
+                ),
+                entry(
+                    meta("u2:0"),
+                    Kind::User {
+                        text: "plain".into(),
+                        truncated: false,
+                        images: Vec::new(),
+                        r#ref: None,
+                    },
+                ),
+                entry(
+                    meta("a1:1"),
+                    Kind::Assistant {
+                        text: "reply".into(),
+                        truncated: true,
+                        refs: vec![r(2, 1, Part::Content), r(2, 2, Part::Content)],
+                    },
+                ),
+                entry(
+                    meta("a2:1"),
+                    Kind::Assistant {
+                        text: "short".into(),
+                        truncated: false,
+                        refs: Vec::new(),
+                    },
+                ),
+                entry(
+                    meta("th:0"),
+                    Kind::Thinking {
+                        text: String::new(),
+                        truncated: false,
+                        empty: true,
+                        r#ref: None,
+                    },
+                ),
+                entry(
+                    meta("th:1"),
+                    Kind::Thinking {
+                        text: "hmm".into(),
+                        truncated: true,
+                        empty: false,
+                        r#ref: Some(r(3, 0, Part::Content)),
+                    },
+                ),
+                entry(meta("t1:0"), Kind::Tool(Box::new(read))),
+                entry(meta("t2:0"), Kind::Tool(Box::new(edit))),
+                entry(meta("t3:0"), Kind::Tool(Box::new(ask))),
+                entry(meta("t4:0"), Kind::Tool(Box::new(agent))),
+                entry(meta("t5:0"), Kind::Tool(Box::new(bare_agent))),
+                entry(
+                    meta("n1:0"),
+                    Kind::Notice {
+                        source: NoticeSource::Task,
+                        level: NoticeLevel::Warning,
+                        text: "done".into(),
+                        truncated: false,
+                        tool_use_id: Some("t4".into()),
+                    },
+                ),
+                entry(
+                    meta("n2:0"),
+                    Kind::Notice {
+                        source: NoticeSource::Interrupt,
+                        level: NoticeLevel::Error,
+                        text: "stop".into(),
+                        truncated: false,
+                        tool_use_id: None,
+                    },
+                ),
+                entry(
+                    meta("b1:0"),
+                    Kind::Compaction {
+                        summary: Some("sum".into()),
+                        truncated: true,
+                        r#ref: Some(r(4, -1, Part::Content)),
+                        trigger: Some("auto".into()),
+                        pre_tokens: Some(120_000),
+                    },
+                ),
+                entry(
+                    meta("b2:0"),
+                    Kind::Compaction {
+                        summary: None,
+                        truncated: false,
+                        r#ref: None,
+                        trigger: None,
+                        pre_tokens: None,
+                    },
+                ),
+            ],
+            prev_cursor: None,
+            file_bytes: 5000,
+        };
+        let ref_json = |o: u64, b: i64, p: &str| json!({"offset":o,"block":b,"part":p,"uuid":"u"});
+        let want = json!({
+            "entries": [
+                {"kind":"user","key":"u1:0","at":1000,"uuid":"u1","sidechain":true,"outputTokens":40,
+                 "model":"claude-opus-5-5","effort":"high","text":"hi","truncated":true,
+                 "images":[{"mediaType":"image/png","bytes":9}],"ref":ref_json(1,-1,"content")},
+                {"kind":"user","key":"u2:0","at":1000,"text":"plain","truncated":false},
+                {"kind":"assistant","key":"a1:1","at":1000,"text":"reply","truncated":true,
+                 "refs":[ref_json(2,1,"content"),ref_json(2,2,"content")]},
+                {"kind":"assistant","key":"a2:1","at":1000,"text":"short","truncated":false},
+                {"kind":"thinking","key":"th:0","at":1000,"text":"","truncated":false,"empty":true},
+                {"kind":"thinking","key":"th:1","at":1000,"text":"hmm","truncated":true,"empty":false,
+                 "ref":ref_json(3,0,"content")},
+                {"kind":"tool","key":"t1:0","at":1000,"id":"t1","name":"Read","status":"ok","input":"x",
+                 "description":"look","path":"C:\\p\\a.rs","lines":212,"inputRef":ref_json(10,1,"input"),
+                 "result":{"preview":"1 fn","truncated":false,"bytes":4,"at":1500,
+                           "ref":ref_json(11,0,"content"),"images":[{"mediaType":"image/png","bytes":2048}]}},
+                {"kind":"tool","key":"t2:0","at":1000,"id":"t2","name":"Edit","status":"error","input":"x",
+                 "added":3,"removed":0,"hits":1,"inputRef":ref_json(10,1,"input")},
+                {"kind":"question","key":"t3:0","at":1000,"id":"t3","status":"pending",
+                 "inputRef":ref_json(10,1,"input"),
+                 "questions":[
+                    {"question":"Which?","header":"Pick","multiSelect":true,"answer":"A","notes":"because",
+                     "options":[{"label":"A","description":"first"},{"label":"B"}]},
+                    {"question":"Bare?","multiSelect":false,"options":[]}]},
+                {"kind":"subagent","key":"t4:0","at":1000,"id":"t4","status":"pending",
+                 "inputRef":ref_json(10,1,"input"),"description":"Find uses","agentType":"Explore",
+                 "prompt":"Find it","promptTruncated":true,"promptRef":ref_json(12,0,"prompt"),
+                 "agentId":"abc","durationMs":6000,"tokens":31700,"toolUses":2},
+                {"kind":"subagent","key":"t5:0","at":1000,"id":"t5","status":"pending",
+                 "inputRef":ref_json(10,1,"input"),"prompt":"","promptTruncated":false,
+                 "promptRef":ref_json(10,1,"input")},
+                {"kind":"notice","key":"n1:0","at":1000,"source":"task","level":"warning","text":"done",
+                 "truncated":false,"toolUseId":"t4"},
+                {"kind":"notice","key":"n2:0","at":1000,"source":"interrupt","level":"error","text":"stop",
+                 "truncated":false},
+                {"kind":"compaction","key":"b1:0","at":1000,"summary":"sum","truncated":true,
+                 "ref":ref_json(4,-1,"content"),"trigger":"auto","preTokens":120000},
+                {"kind":"compaction","key":"b2:0","at":1000,"truncated":false}
+            ],
+            "prevCursor": null,
+            "fileBytes": 5000
+        });
+        assert_eq!(serde_json::to_value(&page).unwrap(), want);
+        let older = Page {
+            prev_cursor: Some(777),
+            ..Page::default()
+        };
+        assert_eq!(
+            serde_json::to_value(&older).unwrap(),
+            json!({"entries":[],"prevCursor":777,"fileBytes":0})
+        );
+    }
+
+    #[test]
+    fn blocks_serialize_like_the_web_client_reads_them() {
+        let block = Block {
+            text: "t".into(),
+            truncated: true,
+            bytes: 99,
+            images: vec![
+                BlockImage::Data {
+                    media_type: "image/png".into(),
+                    data: "AA==".into(),
+                },
+                BlockImage::Omitted {
+                    media_type: "image/jpeg".into(),
+                    bytes: 9_000_000,
+                },
+            ],
+        };
+        assert_eq!(
+            block_json(&Ok(block)),
+            json!({"ok":true,"text":"t","truncated":true,"bytes":99,"images":[
+                {"mediaType":"image/png","data":"AA=="},
+                {"mediaType":"image/jpeg","omittedBytes":9_000_000}]})
+        );
+        let bare = Block {
+            text: String::new(),
+            truncated: false,
+            bytes: 0,
+            images: Vec::new(),
+        };
+        assert_eq!(
+            block_json(&Ok(bare)),
+            json!({"ok":true,"text":"","truncated":false,"bytes":0})
+        );
+        assert_eq!(
+            block_json(&Err("no such block".into())),
+            json!({"ok":false,"error":"no such block"})
+        );
+    }
+
+    #[test]
+    fn refs_round_trip_through_json() {
+        let sent = json!({"offset":5,"block":-1,"part":"prompt"});
+        let got: Ref = serde_json::from_value(sent.clone()).unwrap();
+        assert_eq!(got.part, Part::Prompt);
+        assert_eq!(got.uuid, None);
+        assert_eq!(serde_json::to_value(&got).unwrap(), sent);
+    }
+
+    /// A page read from a real file serializes without nulls beyond `prevCursor`.
+    #[test]
+    fn read_page_json_has_no_nulls() {
+        let path = write_lines(&sample());
+        let page = read_page(&path, None, 50, None);
+        std::fs::remove_file(&path).ok();
+        fn nulls(v: &Value, path: &str, out: &mut Vec<String>) {
+            match v {
+                Value::Null => out.push(path.to_owned()),
+                Value::Array(a) => a.iter().for_each(|x| nulls(x, path, out)),
+                Value::Object(o) => o
+                    .iter()
+                    .for_each(|(k, x)| nulls(x, &format!("{path}.{k}"), out)),
+                _ => {}
+            }
+        }
+        let mut found = Vec::new();
+        nulls(&serde_json::to_value(&page).unwrap(), "", &mut found);
+        assert_eq!(found, [".prevCursor"]);
     }
 
     #[test]
