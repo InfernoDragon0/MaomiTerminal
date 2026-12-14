@@ -645,6 +645,8 @@ async fn handle(
 
     let res = match (method.as_str(), path.as_str()) {
         ("GET", "/") => asset(&ctx, "index.html"),
+        // At the root so its scope covers the whole page.
+        ("GET", "/sw.js") => asset(&ctx, "sw.js"),
         ("GET", p) if p.starts_with("/assets/") => asset(&ctx, &p[1..]),
         ("GET", "/api/session") => session(&ctx, req.headers(), node),
         ("POST", "/api/pair") => pair_post(&ctx, peer_ip, peer.as_ref(), &body),

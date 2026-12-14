@@ -909,6 +909,12 @@ async fn serves_the_home_screen_manifest_and_icons() {
             "{icon}"
         );
     }
+    let sw = s.get("/sw.js", None).await;
+    assert_eq!(
+        (sw.status, sw.header("content-type")),
+        (200, Some("text/javascript; charset=utf-8"))
+    );
+    assert!(sw.body.contains("maomi-shell-"));
 }
 
 /// A server that treats loopback peers like Tailscale ones, with 127.0.0.1 owned by `peer_user` and the PC by

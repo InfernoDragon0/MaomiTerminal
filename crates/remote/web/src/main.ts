@@ -14,5 +14,10 @@ import { trackViewport } from "./remote/viewport.js";
 const initialCode = codeFromHash(location.hash);
 if (location.hash) history.replaceState(null, "", location.pathname + location.search);
 
+// Browsers allow service workers on HTTPS (and localhost) only, so plain http://<ip> pages run without one.
+if ("serviceWorker" in navigator && window.isSecureContext) {
+  navigator.serviceWorker.register("/sw.js").catch(() => {});
+}
+
 trackViewport(window);
 createApp(App, { initialCode }).mount("#app");

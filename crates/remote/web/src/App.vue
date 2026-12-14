@@ -16,7 +16,13 @@ async function check(): Promise<void> {
   const s = await fetchSession((i, o) => fetch(i, o));
   stage.value = s === null ? "offline" : s.paired ? "live" : "pair";
 }
-onMounted(() => void check());
+onMounted(() => {
+  void check();
+  // The cached shell opens offline; ask again once the phone is back online.
+  window.addEventListener("online", () => {
+    if (stage.value === "offline") void check();
+  });
+});
 </script>
 
 <template>
