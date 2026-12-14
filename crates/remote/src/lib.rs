@@ -22,6 +22,7 @@ mod socket;
 mod tailscale;
 mod tls;
 mod types;
+mod webauthn;
 
 mod assets {
     include!(concat!(env!("OUT_DIR"), "/web_files.rs"));
@@ -200,6 +201,13 @@ impl Remote {
     /// Why Tailscale is served over plain HTTP instead of HTTPS; None while HTTPS is served or turned off.
     pub fn https_problem(&self) -> Option<String> {
         self.shared.lock().tls_problem.clone()
+    }
+
+    /// Forgets the device's passkeys; it unlocks with the PIN until it adds one again. True when it had any.
+    pub fn clear_passkeys(&self, device_id: &str) -> bool {
+        let cleared = self.shared.lock().devices.clear_passkeys(device_id);
+        self.shared.changed();
+        cleared
     }
 
     /// Whether phones must unlock with a PIN after [`IDLE_LOCK`] without use.

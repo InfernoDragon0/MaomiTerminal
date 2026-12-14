@@ -76,3 +76,28 @@ describe("PIN lock", () => {
     expect(unlockMessage(500)).toBe("Could not unlock. Try again.");
   });
 });
+
+import { creationOptions, fromB64url, requestOptions, toB64url } from "../src/remote/passkey.js";
+
+describe("passkey options", () => {
+  const o = { challenge: "AQID", rpId: "pc.tail0000.ts.net", credentials: ["KioqKg"], user: { id: "ZC0x", name: "Phone" } };
+
+  it("base64url round-trips", () => {
+    const bytes = new Uint8Array([0, 251, 255, 62, 63]);
+    expect(toB64url(bytes)).toBe("APv_Pj8");
+    expect([...fromB64url("APv_Pj8")]).toEqual([...bytes]);
+  });
+
+  it("asks for ES256, user verification and no attestation", () => {
+    const c = creationOptions(o);
+    expect([...new Uint8Array(c.challenge as ArrayBuffer)]).toEqual([1, 2, 3]);
+    expect(c.rp.id).toBe("pc.tail0000.ts.net");
+    expect(c.pubKeyCredParams).toEqual([{ type: "public-key", alg: -7 }]);
+    expect(c.authenticatorSelection?.userVerification).toBe("required");
+    expect(c.attestation).toBe("none");
+    const r = requestOptions(o);
+    expect(r.rpId).toBe("pc.tail0000.ts.net");
+    expect(r.allowCredentials).toHaveLength(1);
+    expect(r.userVerification).toBe("required");
+  });
+});

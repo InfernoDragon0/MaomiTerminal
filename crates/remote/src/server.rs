@@ -23,12 +23,15 @@ use tokio_tungstenite::tungstenite::protocol::{Role, WebSocketConfig};
 
 use crate::devices::{DeviceStore, decode_token, encode_token, unix_now};
 use crate::hub::{CLOSE_GOING_AWAY, CLOSE_LOCKED, CLOSE_REPLACED, CLOSE_REVOKED, Hub};
-use crate::lock::Locks;
+use crate::lock::{Locks, Purpose};
 use crate::net::{AddressKind, peer_allowed, wanted_addresses};
 use crate::pairing::{PairState, Pairing, PostOutcome, clean_name, is_pair_id, match_word};
 use crate::tailscale::{Identity, Peer, Refusal, fetch_cert};
 use crate::tls::{TlsCert, TlsSource, server_config};
+use crate::webauthn::{Expected, verify_assertion, verify_registration};
 use crate::{RemoteConfig, Request, ServedAddress, assets, socket};
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
 pub const BODY_MAX: usize = 64 * 1024;
 pub const FRAME_MAX: usize = 16 * 1024 * 1024;
@@ -672,6 +675,8 @@ async fn handle(
         }
         ("POST", "/api/unpair") => unpair(&ctx, device.as_ref()),
         ("POST", "/api/unlock") => unlock(&ctx, device.as_ref(), &body).await,
+        ("POST", "/api/passkey/options") => passkey_options(&ctx, device.as_ref(), &body),
+        ("POST", "/api/passkey/register") => passkey_register(&ctx, device.as_ref(), &body),
         ("GET", "/ws") => match device {
             Some((id, name)) => upgrade(&ctx, &mut req, id, name),
             None => empty(&ctx, StatusCode::UNAUTHORIZED, false),
@@ -745,7 +750,17 @@ fn session(ctx: &Listener, h: &HeaderMap, node: Option<&str>) -> Resp {
     let body = match device_of(&ctx.shared, h, node) {
         Some((id, name)) => {
             let locked = ctx.shared.is_locked(&id);
-            json!({"paired": true, "device": {"id": id, "name": name}, "locked": locked})
+            let has_passkey = ctx.tls
+                && ctx
+                    .shared
+                    .lock()
+                    .devices
+                    .get(&id)
+                    .is_some_and(|d| !d.passkeys.is_empty());
+            json!({
+                "paired": true, "device": {"id": id, "name": name}, "locked": locked,
+                "passkey": has_passkey, "passkeySetup": ctx.tls,
+            })
         }
         None => json!({"paired": false}),
     };
@@ -860,9 +875,13 @@ async fn unlock(ctx: &Listener, device: Option<&(String, String)>, body: &[u8]) 
     let Some((id, _)) = device else {
         return empty(ctx, StatusCode::UNAUTHORIZED, true);
     };
-    let pin = serde_json::from_slice::<Value>(body)
-        .ok()
-        .and_then(|v| v.get("pin").and_then(Value::as_str).map(str::to_owned));
+    let Ok(v) = serde_json::from_slice::<Value>(body) else {
+        return empty(ctx, StatusCode::BAD_REQUEST, true);
+    };
+    if let Some(answer) = v.get("passkey") {
+        return unlock_with_passkey(ctx, id, answer);
+    }
+    let pin = v.get("pin").and_then(Value::as_str).map(str::to_owned);
     let Some(pin) = pin.filter(|p| p.len() <= 64) else {
         return empty(ctx, StatusCode::BAD_REQUEST, true);
     };
@@ -880,14 +899,196 @@ async fn unlock(ctx: &Listener, device: Option<&(String, String)>, body: &[u8]) 
         tracing::info!("remote: device {id} unlocked");
         return empty(ctx, StatusCode::NO_CONTENT, true);
     }
-    let left = state.locks.wrong_pin(id);
     drop(state);
+    wrong_try(ctx, id)
+}
+
+/// Counts a failed unlock (PIN or passkey): 403 `{"left"}`, or 401 once the last try revoked the device.
+fn wrong_try(ctx: &Listener, id: &str) -> Resp {
+    let left = ctx.shared.lock().locks.wrong_pin(id);
     if left == 0 {
-        tracing::info!("remote: device {id} revoked after wrong PINs");
+        tracing::info!("remote: device {id} revoked after wrong unlocks");
         revoke(&ctx.shared, id);
         return empty(ctx, StatusCode::UNAUTHORIZED, true);
     }
     json_resp(ctx, StatusCode::FORBIDDEN, &json!({"left": left}))
+}
+
+/// The passkey site name and page origin of an HTTPS listener (`<name>.ts.net`, `https://<name>.ts.net:<port>`).
+fn passkey_site(ctx: &Listener) -> Option<(String, String)> {
+    if !ctx.tls {
+        return None;
+    }
+    let (rp_id, _) = ctx.host.rsplit_once(':')?;
+    Some((rp_id.to_owned(), format!("https://{}", ctx.host)))
+}
+
+fn b64_field(v: &Value, key: &str) -> Option<Vec<u8>> {
+    URL_SAFE_NO_PAD.decode(v.get(key)?.as_str()?).ok()
+}
+
+/// `{"purpose": "register" | "unlock"}`: a new challenge plus what `navigator.credentials` needs. Registering
+/// needs an unlocked device; unlocking needs a passkey. HTTPS only (404 over plain HTTP).
+fn passkey_options(ctx: &Listener, device: Option<&(String, String)>, body: &[u8]) -> Resp {
+    let Some((id, name)) = device else {
+        return empty(ctx, StatusCode::UNAUTHORIZED, true);
+    };
+    let Some((rp_id, _)) = passkey_site(ctx) else {
+        return empty(ctx, StatusCode::NOT_FOUND, true);
+    };
+    let purpose = serde_json::from_slice::<Value>(body).ok().and_then(|v| {
+        match v.get("purpose")?.as_str()? {
+            "register" => Some(Purpose::Register),
+            "unlock" => Some(Purpose::Unlock),
+            _ => None,
+        }
+    });
+    let Some(purpose) = purpose else {
+        return empty(ctx, StatusCode::BAD_REQUEST, true);
+    };
+    let mut state = ctx.shared.lock();
+    let now = Instant::now();
+    let credentials: Vec<String> = state
+        .devices
+        .get(id)
+        .map(|d| {
+            d.passkeys
+                .iter()
+                .map(|p| URL_SAFE_NO_PAD.encode(&p.id))
+                .collect()
+        })
+        .unwrap_or_default();
+    let pin_set = state.devices.pin().is_some();
+    match purpose {
+        Purpose::Register if state.locks.is_locked(id, pin_set, now) => {
+            return empty(ctx, StatusCode::LOCKED, true);
+        }
+        Purpose::Unlock if credentials.is_empty() => {
+            return empty(ctx, StatusCode::NOT_FOUND, true);
+        }
+        _ => {}
+    }
+    let challenge = state.locks.new_challenge(id, purpose, now);
+    drop(state);
+    json_resp(
+        ctx,
+        StatusCode::OK,
+        &json!({
+            "challenge": URL_SAFE_NO_PAD.encode(challenge),
+            "rpId": rp_id,
+            "credentials": credentials,
+            "user": {"id": URL_SAFE_NO_PAD.encode(id.as_bytes()), "name": name},
+        }),
+    )
+}
+
+/// `{"clientDataJSON", "attestationObject"}` (base64url) from `navigator.credentials.create()`. 204 when stored.
+fn passkey_register(ctx: &Listener, device: Option<&(String, String)>, body: &[u8]) -> Resp {
+    let Some((id, _)) = device else {
+        return empty(ctx, StatusCode::UNAUTHORIZED, true);
+    };
+    let Some((rp_id, origin)) = passkey_site(ctx) else {
+        return empty(ctx, StatusCode::NOT_FOUND, true);
+    };
+    let v = serde_json::from_slice::<Value>(body).unwrap_or(Value::Null);
+    let (Some(client_data), Some(attestation)) = (
+        b64_field(&v, "clientDataJSON"),
+        b64_field(&v, "attestationObject"),
+    ) else {
+        return empty(ctx, StatusCode::BAD_REQUEST, true);
+    };
+    let mut state = ctx.shared.lock();
+    let now = Instant::now();
+    if state
+        .locks
+        .is_locked(id, state.devices.pin().is_some(), now)
+    {
+        return empty(ctx, StatusCode::LOCKED, true);
+    }
+    let Some(challenge) = state.locks.take_challenge(id, Purpose::Register, now) else {
+        return empty(ctx, StatusCode::BAD_REQUEST, true);
+    };
+    let want = Expected {
+        challenge: &challenge,
+        rp_id: &rp_id,
+        origin: &origin,
+    };
+    match verify_registration(&client_data, &attestation, &want) {
+        Ok(key) => {
+            state.devices.add_passkey(
+                id,
+                crate::devices::Passkey {
+                    id: key.id,
+                    key: key.key,
+                    sign_count: key.sign_count,
+                },
+            );
+            drop(state);
+            tracing::info!("remote: device {id} added a passkey");
+            ctx.shared.changed();
+            empty(ctx, StatusCode::NO_CONTENT, true)
+        }
+        Err(why) => {
+            tracing::info!("remote: passkey of device {id} refused: {why}");
+            empty(ctx, StatusCode::BAD_REQUEST, true)
+        }
+    }
+}
+
+/// `{"passkey": {"id", "clientDataJSON", "authenticatorData", "signature"}}` from `navigator.credentials.get()`.
+fn unlock_with_passkey(ctx: &Listener, id: &str, answer: &Value) -> Resp {
+    let Some((rp_id, origin)) = passkey_site(ctx) else {
+        return empty(ctx, StatusCode::NOT_FOUND, true);
+    };
+    let (Some(cred), Some(client_data), Some(auth_data), Some(signature)) = (
+        b64_field(answer, "id"),
+        b64_field(answer, "clientDataJSON"),
+        b64_field(answer, "authenticatorData"),
+        b64_field(answer, "signature"),
+    ) else {
+        return empty(ctx, StatusCode::BAD_REQUEST, true);
+    };
+    let mut state = ctx.shared.lock();
+    let now = Instant::now();
+    let challenge = state.locks.take_challenge(id, Purpose::Unlock, now);
+    let stored = state
+        .devices
+        .get(id)
+        .and_then(|d| d.passkeys.iter().find(|p| p.id == cred))
+        .cloned();
+    let checked = match (challenge, stored) {
+        (Some(challenge), Some(key)) => {
+            let want = Expected {
+                challenge: &challenge,
+                rp_id: &rp_id,
+                origin: &origin,
+            };
+            verify_assertion(
+                &client_data,
+                &auth_data,
+                &signature,
+                &key.key,
+                key.sign_count,
+                &want,
+            )
+        }
+        (None, _) => Err("no live challenge"),
+        (_, None) => Err("unknown passkey"),
+    };
+    match checked {
+        Ok(count) => {
+            state.devices.set_sign_count(id, &cred, count);
+            state.locks.unlock(id, now);
+            drop(state);
+            tracing::info!("remote: device {id} unlocked with a passkey");
+            empty(ctx, StatusCode::NO_CONTENT, true)
+        }
+        Err(why) => {
+            drop(state);
+            tracing::info!("remote: passkey unlock of device {id} refused: {why}");
+            wrong_try(ctx, id)
+        }
+    }
 }
 
 fn unpair(ctx: &Listener, device: Option<&(String, String)>) -> Resp {

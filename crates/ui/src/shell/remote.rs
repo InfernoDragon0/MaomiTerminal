@@ -383,6 +383,13 @@ pub(crate) fn devices(cx: &App) -> Vec<DeviceInfo> {
 }
 
 /// Forgets a device and closes its connections. True when it existed.
+/// Forgets a device's passkeys (a lost or reset phone keeps its pairing but unlocks with the PIN).
+pub(crate) fn clear_passkeys(device_id: &str, cx: &App) {
+    if let Some(server) = server(cx) {
+        server.clear_passkeys(device_id);
+    }
+}
+
 pub(crate) fn revoke(device_id: &str, cx: &mut App) -> bool {
     let Some(server) = server(cx) else {
         return false;

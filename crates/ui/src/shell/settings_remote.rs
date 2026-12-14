@@ -400,16 +400,46 @@ impl RemoteSection {
                                     div()
                                         .text_size(px(12.))
                                         .text_color(p.muted.to_hsla())
-                                        .child(seen),
+                                        .child(if device.passkeys > 0 {
+                                            format!("{seen} · Unlocks with a passkey")
+                                        } else {
+                                            seen
+                                        }),
                                 ),
                         )
                         .child(
-                            Button::new(SharedString::from(format!("remote-revoke-{}", device.id)))
-                                .small()
-                                .label("Revoke")
-                                .on_click(move |_, _, cx| {
-                                    remote::revoke(&id, cx);
-                                }),
+                            div()
+                                .flex()
+                                .gap(px(8.))
+                                .when(device.passkeys > 0, |d| {
+                                    let id = device.id.clone();
+                                    d.child(
+                                        Button::new(SharedString::from(format!(
+                                            "remote-passkeys-{}",
+                                            device.id
+                                        )))
+                                        .small()
+                                        .label("Forget passkey")
+                                        .on_click(
+                                            move |_, _, cx| {
+                                                remote::clear_passkeys(&id, cx);
+                                            },
+                                        ),
+                                    )
+                                })
+                                .child(
+                                    Button::new(SharedString::from(format!(
+                                        "remote-revoke-{}",
+                                        device.id
+                                    )))
+                                    .small()
+                                    .label("Revoke")
+                                    .on_click(
+                                        move |_, _, cx| {
+                                            remote::revoke(&id, cx);
+                                        },
+                                    ),
+                                ),
                         )
                         .into_any_element(),
                 )

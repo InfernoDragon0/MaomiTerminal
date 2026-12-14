@@ -17,6 +17,8 @@ use crate::lock::PinHash;
 pub const UNUSED_LIMIT: Duration = Duration::from_secs(60 * 24 * 60 * 60);
 /// Paired devices kept at once; pairing one more removes the one seen least recently.
 pub const MAX_DEVICES: usize = 32;
+/// Passkeys kept per device; adding one more drops the oldest.
+pub const MAX_PASSKEYS: usize = 4;
 /// `last_seen` is written to disk at most this often per device (it is kept exact in memory).
 const SEEN_WRITE_EVERY: u64 = 60 * 60;
 const FILE_VERSION: u32 = 1;
@@ -61,6 +63,8 @@ pub struct DeviceInfo {
     pub last_seen: SystemTime,
     /// At least one WebSocket of the device is open.
     pub connected: bool,
+    /// Passkeys (Face ID and the like) that unlock it.
+    pub passkeys: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -76,6 +80,26 @@ struct StoredDevice {
     /// Tailscale stable node id the device paired from; absent for LAN devices.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     node: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    passkeys: Vec<StoredPasskey>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StoredPasskey {
+    /// base64url credential id.
+    id: String,
+    /// base64url uncompressed P-256 public key.
+    key: String,
+    sign_count: u32,
+}
+
+/// A passkey that unlocks one device: its public key only.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Passkey {
+    pub id: Vec<u8>,
+    pub key: [u8; 65],
+    pub sign_count: u32,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -98,6 +122,7 @@ pub struct Device {
     /// The Tailscale node the device paired from. Its cookie works only from that node over Tailscale;
     /// a device without one works only over LAN or loopback.
     pub node: Option<String>,
+    pub passkeys: Vec<Passkey>,
 }
 
 impl Device {
@@ -108,6 +133,7 @@ impl Device {
             paired: UNIX_EPOCH + Duration::from_secs(self.paired),
             last_seen: UNIX_EPOCH + Duration::from_secs(self.last_seen),
             connected,
+            passkeys: self.passkeys.len(),
         }
     }
 }
@@ -210,6 +236,7 @@ impl DeviceStore {
             last_seen: now,
             last_seen_saved: now,
             node,
+            passkeys: Vec::new(),
         });
         self.save();
         (id, token, evicted)
@@ -224,6 +251,46 @@ impl DeviceStore {
             self.save();
         }
         removed
+    }
+
+    /// Adds a passkey to the device (replacing one with the same id). Saves the file.
+    pub fn add_passkey(&mut self, device: &str, passkey: Passkey) {
+        let Some(d) = self.devices.iter_mut().find(|d| d.id == device) else {
+            return;
+        };
+        d.passkeys.retain(|p| p.id != passkey.id);
+        if d.passkeys.len() >= MAX_PASSKEYS {
+            d.passkeys.remove(0);
+        }
+        d.passkeys.push(passkey);
+        self.save();
+    }
+
+    /// Stores a passkey's new sign count after an unlock. Saves the file when it changed.
+    pub fn set_sign_count(&mut self, device: &str, passkey_id: &[u8], count: u32) {
+        let Some(p) = self
+            .devices
+            .iter_mut()
+            .find(|d| d.id == device)
+            .and_then(|d| d.passkeys.iter_mut().find(|p| p.id == passkey_id))
+        else {
+            return;
+        };
+        if p.sign_count != count {
+            p.sign_count = count;
+            self.save();
+        }
+    }
+
+    /// Forgets every passkey of the device. Saves the file.
+    pub fn clear_passkeys(&mut self, device: &str) -> bool {
+        let Some(d) = self.devices.iter_mut().find(|d| d.id == device) else {
+            return false;
+        };
+        let had = !d.passkeys.is_empty();
+        d.passkeys.clear();
+        self.save();
+        had
     }
 
     /// Records a use of the device; writes the file when the saved time is over an hour old.
@@ -265,6 +332,15 @@ impl DeviceStore {
                     paired: d.paired,
                     last_seen: d.last_seen,
                     node: d.node.clone(),
+                    passkeys: d
+                        .passkeys
+                        .iter()
+                        .map(|p| StoredPasskey {
+                            id: URL_SAFE_NO_PAD.encode(&p.id),
+                            key: URL_SAFE_NO_PAD.encode(p.key),
+                            sign_count: p.sign_count,
+                        })
+                        .collect(),
                 })
                 .collect(),
             pin: self.pin.clone(),
@@ -290,6 +366,18 @@ fn from_stored(s: StoredDevice) -> Option<Device> {
         last_seen: s.last_seen,
         last_seen_saved: s.last_seen,
         node: s.node,
+        // A damaged passkey entry is dropped; the PIN still unlocks.
+        passkeys: s
+            .passkeys
+            .iter()
+            .filter_map(|p| {
+                Some(Passkey {
+                    id: URL_SAFE_NO_PAD.decode(&p.id).ok()?,
+                    key: URL_SAFE_NO_PAD.decode(&p.key).ok()?.try_into().ok()?,
+                    sign_count: p.sign_count,
+                })
+            })
+            .collect(),
     })
 }
 

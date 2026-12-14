@@ -196,6 +196,10 @@ export interface Session {
   device?: { id: string; name: string };
   /** The desktop's PIN lock wants the PIN before the socket works. */
   locked?: boolean;
+  /** This phone has a passkey that unlocks it. */
+  passkey?: boolean;
+  /** The page is on HTTPS, so a passkey can be set up. */
+  passkeySetup?: boolean;
 }
 
 export async function fetchSession(fetchFn: PairDeps["fetch"]): Promise<Session | null> {

@@ -994,9 +994,13 @@ async fn a_cookie_works_only_from_the_node_it_paired_from() {
 
 /// An HTTPS server like [`start_tailscale`] (peers of account 1) with a self-signed cert for `domain`.
 fn start_https(name: &str, domain: &str) -> Server {
+    start_https_with(name, domain, true)
+}
+
+fn start_https_with(name: &str, domain: &str, fresh: bool) -> Server {
     let cert = rcgen::generate_simple_self_signed(vec![domain.to_owned()]).unwrap();
     let pem = format!("{}{}", cert.cert.pem(), cert.key_pair.serialize_pem());
-    let mut s = start_with(name, true, |c| {
+    let mut s = start_with(name, fresh, |c| {
         c.loopback_as_tailscale = true;
         c.tls = TlsSource::Fixed {
             domain: domain.to_owned(),
@@ -1184,4 +1188,240 @@ async fn without_a_pin_nothing_locks() {
         204
     );
     s.ready_ws(&cookie).await;
+}
+
+/// A software passkey: one P-256 key and the answers a browser would send for it.
+struct FakePasskey {
+    pair: ring::signature::EcdsaKeyPair,
+    rng: ring::rand::SystemRandom,
+    id: Vec<u8>,
+}
+
+fn b64(bytes: &[u8]) -> String {
+    use base64::Engine as _;
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
+}
+
+fn unb64(text: &str) -> Vec<u8> {
+    use base64::Engine as _;
+    base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(text)
+        .unwrap()
+}
+
+fn sha(data: &[u8]) -> Vec<u8> {
+    ring::digest::digest(&ring::digest::SHA256, data)
+        .as_ref()
+        .to_vec()
+}
+
+impl FakePasskey {
+    fn new() -> Self {
+        use ring::signature::{ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair};
+        let rng = ring::rand::SystemRandom::new();
+        let pkcs8 = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, &rng).unwrap();
+        let pair = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, pkcs8.as_ref(), &rng)
+            .unwrap();
+        Self {
+            pair,
+            rng,
+            id: vec![42; 16],
+        }
+    }
+
+    fn client_data(kind: &str, challenge: &str, origin: &str) -> Vec<u8> {
+        json!({"type": kind, "challenge": challenge, "origin": origin})
+            .to_string()
+            .into_bytes()
+    }
+
+    /// rpIdHash, flags UP + UV (+ AT), count 0, and the credential when attested.
+    fn auth_data(&self, rp_id: &str, attested: bool) -> Vec<u8> {
+        use ring::signature::KeyPair as _;
+        let mut d = sha(rp_id.as_bytes());
+        d.push(if attested { 0x45 } else { 0x05 });
+        d.extend_from_slice(&[0, 0, 0, 0]);
+        if attested {
+            let point = self.pair.public_key().as_ref();
+            d.extend_from_slice(&[0u8; 16]);
+            d.extend_from_slice(&(self.id.len() as u16).to_be_bytes());
+            d.extend_from_slice(&self.id);
+            d.extend_from_slice(&[0xa5, 0x01, 0x02, 0x03, 0x26, 0x20, 0x01, 0x21, 0x58, 0x20]);
+            d.extend_from_slice(&point[1..33]);
+            d.extend_from_slice(&[0x22, 0x58, 0x20]);
+            d.extend_from_slice(&point[33..65]);
+        }
+        d
+    }
+
+    /// The body of `POST /api/passkey/register`.
+    fn register(&self, options: &Value, origin: &str) -> Value {
+        let rp_id = options["rpId"].as_str().unwrap();
+        let cd = Self::client_data(
+            "webauthn.create",
+            options["challenge"].as_str().unwrap(),
+            origin,
+        );
+        let auth = self.auth_data(rp_id, true);
+        // {"fmt": "none", "attStmt": {}, "authData": …}
+        let mut att = vec![0xa3, 0x63];
+        att.extend_from_slice(b"fmt");
+        att.push(0x64);
+        att.extend_from_slice(b"none");
+        att.push(0x67);
+        att.extend_from_slice(b"attStmt");
+        att.extend_from_slice(&[0xa0, 0x68]);
+        att.extend_from_slice(b"authData");
+        att.push(0x59);
+        att.extend_from_slice(&(auth.len() as u16).to_be_bytes());
+        att.extend_from_slice(&auth);
+        json!({"clientDataJSON": b64(&cd), "attestationObject": b64(&att)})
+    }
+
+    /// The body of a passkey `POST /api/unlock`.
+    fn unlock(&self, options: &Value, origin: &str) -> Value {
+        let rp_id = options["rpId"].as_str().unwrap();
+        let cd = Self::client_data(
+            "webauthn.get",
+            options["challenge"].as_str().unwrap(),
+            origin,
+        );
+        let auth = self.auth_data(rp_id, false);
+        let mut signed = auth.clone();
+        signed.extend_from_slice(&sha(&cd));
+        let sig = self.pair.sign(&self.rng, &signed).unwrap();
+        json!({"passkey": {
+            "id": b64(&self.id), "clientDataJSON": b64(&cd),
+            "authenticatorData": b64(&auth), "signature": b64(sig.as_ref()),
+        }})
+    }
+}
+
+#[tokio::test]
+async fn a_passkey_unlocks_and_answers_once() {
+    let domain = "pc.tail0000.ts.net";
+    let first = start_https("passkey", domain);
+    first.remote.set_pin(Some("2468")).unwrap();
+    let cookie = first.pair("Phone").await;
+    let session = first.get("/api/session", Some(&cookie)).await.json();
+    assert_eq!(
+        (
+            session["passkey"].as_bool(),
+            session["passkeySetup"].as_bool()
+        ),
+        (Some(false), Some(true))
+    );
+    let fake = FakePasskey::new();
+    let options = first
+        .post(
+            "/api/passkey/options",
+            r#"{"purpose": "register"}"#,
+            Some(&cookie),
+        )
+        .await
+        .json();
+    assert_eq!(options["rpId"], domain);
+    let body = fake.register(&options, &first.origin()).to_string();
+    let res = first
+        .post("/api/passkey/register", &body, Some(&cookie))
+        .await;
+    assert_eq!(res.status, 204);
+    // The challenge answered once.
+    assert_eq!(
+        first
+            .post("/api/passkey/register", &body, Some(&cookie))
+            .await
+            .status,
+        400
+    );
+    assert_eq!(first.remote.devices()[0].passkeys, 1);
+    first.remote.stop();
+
+    // Restarted: locked; the passkey unlocks.
+    let s = start_https_with("passkey", domain, false);
+    let session = s.get("/api/session", Some(&cookie)).await.json();
+    assert_eq!(
+        (session["locked"].as_bool(), session["passkey"].as_bool()),
+        (Some(true), Some(true))
+    );
+    assert_eq!(
+        s.post(
+            "/api/passkey/options",
+            r#"{"purpose": "register"}"#,
+            Some(&cookie)
+        )
+        .await
+        .status,
+        423,
+        "no new passkey while locked"
+    );
+    let options = s
+        .post(
+            "/api/passkey/options",
+            r#"{"purpose": "unlock"}"#,
+            Some(&cookie),
+        )
+        .await
+        .json();
+    assert_eq!(unb64(options["credentials"][0].as_str().unwrap()), fake.id);
+    let body = fake.unlock(&options, &s.origin()).to_string();
+    assert_eq!(
+        s.post("/api/unlock", &body, Some(&cookie)).await.status,
+        204
+    );
+    assert_eq!(
+        s.get("/api/session", Some(&cookie)).await.json()["locked"],
+        false
+    );
+    // A replayed answer has no challenge left: it counts as a wrong try.
+    let replay = s.post("/api/unlock", &body, Some(&cookie)).await;
+    assert_eq!(
+        (replay.status, replay.json()["left"].as_u64()),
+        (403, Some(4))
+    );
+
+    // Another key with the same id is refused.
+    let options = s
+        .post(
+            "/api/passkey/options",
+            r#"{"purpose": "unlock"}"#,
+            Some(&cookie),
+        )
+        .await
+        .json();
+    let thief = FakePasskey::new();
+    let res = s
+        .post(
+            "/api/unlock",
+            &thief.unlock(&options, &s.origin()).to_string(),
+            Some(&cookie),
+        )
+        .await;
+    assert_eq!(res.status, 403);
+
+    // Settings can forget it; the PIN still unlocks.
+    let id = s.remote.devices()[0].id.clone();
+    assert!(s.remote.clear_passkeys(&id));
+    assert_eq!(
+        s.get("/api/session", Some(&cookie)).await.json()["passkey"],
+        false
+    );
+}
+
+#[tokio::test]
+async fn passkeys_need_https() {
+    let s = start("passkey-http");
+    let cookie = s.pair("Phone").await;
+    let res = s
+        .post(
+            "/api/passkey/options",
+            r#"{"purpose": "register"}"#,
+            Some(&cookie),
+        )
+        .await;
+    assert_eq!(res.status, 404);
+    assert_eq!(
+        s.get("/api/session", Some(&cookie)).await.json()["passkeySetup"],
+        false
+    );
 }

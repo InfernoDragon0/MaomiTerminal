@@ -79,12 +79,22 @@ fn unhex(s: &str) -> Option<Vec<u8>> {
         .collect()
 }
 
-/// When each device was last used while unlocked, and its wrong PINs. In memory only: after a restart every
-/// device starts locked.
+/// A passkey challenge lives this long.
+pub const CHALLENGE_LIFE: Duration = Duration::from_secs(120);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Purpose {
+    Register,
+    Unlock,
+}
+
+/// When each device was last used while unlocked, its wrong PINs and its open passkey challenge. In memory only:
+/// after a restart every device starts locked.
 #[derive(Debug, Default)]
 pub struct Locks {
     active: HashMap<String, Instant>,
     wrong: HashMap<String, u32>,
+    challenges: HashMap<String, (Purpose, [u8; 32], Instant)>,
 }
 
 impl Locks {
@@ -125,6 +135,26 @@ impl Locks {
     pub fn forget(&mut self, device: &str) {
         self.active.remove(device);
         self.wrong.remove(device);
+        self.challenges.remove(device);
+    }
+
+    /// A new random challenge for the device; it replaces any earlier one.
+    pub fn new_challenge(&mut self, device: &str, purpose: Purpose, now: Instant) -> [u8; 32] {
+        let mut c = [0u8; 32];
+        random_bytes(&mut c);
+        self.challenges.insert(device.to_owned(), (purpose, c, now));
+        c
+    }
+
+    /// The device's live challenge for `purpose`. Taken: each challenge answers once.
+    pub fn take_challenge(
+        &mut self,
+        device: &str,
+        purpose: Purpose,
+        now: Instant,
+    ) -> Option<[u8; 32]> {
+        let (p, c, at) = self.challenges.remove(device)?;
+        (p == purpose && now.duration_since(at) < CHALLENGE_LIFE).then_some(c)
     }
 }
 
@@ -161,6 +191,26 @@ mod tests {
         assert!(locks.is_locked("d", true, t0 + IDLE_LIMIT));
         assert_eq!(locks.expire(t0 + IDLE_LIMIT), vec!["d".to_owned()]);
         assert!(locks.expire(t0 + IDLE_LIMIT).is_empty(), "reported once");
+    }
+
+    #[test]
+    fn challenges_answer_once_and_expire() {
+        let t0 = Instant::now();
+        let mut locks = Locks::default();
+        let c = locks.new_challenge("d", Purpose::Unlock, t0);
+        assert_eq!(locks.take_challenge("d", Purpose::Unlock, t0), Some(c));
+        assert_eq!(locks.take_challenge("d", Purpose::Unlock, t0), None);
+        locks.new_challenge("d", Purpose::Register, t0);
+        assert_eq!(
+            locks.take_challenge("d", Purpose::Unlock, t0),
+            None,
+            "wrong purpose"
+        );
+        locks.new_challenge("d", Purpose::Unlock, t0);
+        assert_eq!(
+            locks.take_challenge("d", Purpose::Unlock, t0 + CHALLENGE_LIFE),
+            None
+        );
     }
 
     #[test]
