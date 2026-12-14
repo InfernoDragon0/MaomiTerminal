@@ -6,3 +6,6 @@ target/
 tools
 # Maomi Plans board: local only (the dev journal is not published).
 .maomi/board/
+
+# Remote wire protocol: kept local (the repo is public; it lists the server's rules and limits).
+crates/remote/PROTOCOL.md
