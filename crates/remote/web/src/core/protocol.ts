@@ -79,7 +79,7 @@ export type ActionResultMessage =
  */
 export interface LinkMessage {
   type: "link";
-  state: "open" | "closed" | "revoked" | "replaced";
+  state: "open" | "closed" | "revoked" | "replaced" | "locked";
 }
 
 export type HostToUi =

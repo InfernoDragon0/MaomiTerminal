@@ -24,6 +24,8 @@ const OUTBOX_MAX_BYTES: usize = 24 * 1024 * 1024;
 pub const CLOSE_REVOKED: u16 = 4401;
 /// Another socket took over: one phone page drives the desktop at a time, the newest one.
 pub const CLOSE_REPLACED: u16 = 4409;
+/// The device went idle with a PIN set: it must unlock (`POST /api/unlock`) before it connects again.
+pub const CLOSE_LOCKED: u16 = 4423;
 pub const CLOSE_TOO_SLOW: u16 = 1013;
 pub const CLOSE_GOING_AWAY: u16 = 1001;
 

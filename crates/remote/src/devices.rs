@@ -11,6 +11,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
+use crate::lock::PinHash;
+
 /// A device unused this long is removed.
 pub const UNUSED_LIMIT: Duration = Duration::from_secs(60 * 24 * 60 * 60);
 /// Paired devices kept at once; pairing one more removes the one seen least recently.
@@ -80,6 +82,9 @@ struct StoredDevice {
 struct StoredFile {
     version: u32,
     devices: Vec<StoredDevice>,
+    /// The phone lock PIN, set on the desktop.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pin: Option<PinHash>,
 }
 
 #[derive(Debug, Clone)]
@@ -111,30 +116,44 @@ impl Device {
 pub struct DeviceStore {
     path: PathBuf,
     devices: Vec<Device>,
+    pin: Option<PinHash>,
 }
 
 impl DeviceStore {
     /// Loads the file; a missing or unreadable file gives an empty store (the next save replaces it).
     pub fn load(path: PathBuf, now: u64) -> Self {
-        let devices = match fs::read_to_string(&path) {
+        let (devices, pin) = match fs::read_to_string(&path) {
             Ok(text) => match serde_json::from_str::<StoredFile>(&text) {
-                Ok(file) => file.devices.into_iter().filter_map(from_stored).collect(),
+                Ok(file) => (
+                    file.devices.into_iter().filter_map(from_stored).collect(),
+                    file.pin,
+                ),
                 Err(err) => {
                     tracing::warn!("remote: device file is not valid, starting empty: {err}");
-                    Vec::new()
+                    (Vec::new(), None)
                 }
             },
-            Err(err) if err.kind() == io::ErrorKind::NotFound => Vec::new(),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => (Vec::new(), None),
             Err(err) => {
                 tracing::warn!("remote: cannot read the device file: {err}");
-                Vec::new()
+                (Vec::new(), None)
             }
         };
-        let mut store = Self { path, devices };
+        let mut store = Self { path, devices, pin };
         if !store.prune(now).is_empty() {
             store.save();
         }
         store
+    }
+
+    pub fn pin(&self) -> Option<&PinHash> {
+        self.pin.as_ref()
+    }
+
+    /// Sets or clears the lock PIN. Saves the file.
+    pub fn set_pin(&mut self, pin: Option<PinHash>) {
+        self.pin = pin;
+        self.save();
     }
 
     pub fn list(&self) -> &[Device] {
@@ -248,6 +267,7 @@ impl DeviceStore {
                     node: d.node.clone(),
                 })
                 .collect(),
+            pin: self.pin.clone(),
         };
         match write_atomic(&self.path, &file) {
             Ok(()) => {

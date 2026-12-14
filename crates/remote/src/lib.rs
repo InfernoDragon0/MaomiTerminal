@@ -14,6 +14,7 @@ use serde_json::Value;
 mod actions;
 mod devices;
 mod hub;
+mod lock;
 mod net;
 mod pairing;
 mod server;
@@ -27,6 +28,7 @@ mod assets {
 }
 
 pub use devices::DeviceInfo;
+pub use lock::IDLE_LIMIT as IDLE_LOCK;
 pub use net::AddressKind;
 pub use pairing::PairingCode;
 pub use tailscale::{Peer as TailscalePeer, WhoisSource};
@@ -198,6 +200,24 @@ impl Remote {
     /// Why Tailscale is served over plain HTTP instead of HTTPS; None while HTTPS is served or turned off.
     pub fn https_problem(&self) -> Option<String> {
         self.shared.lock().tls_problem.clone()
+    }
+
+    /// Whether phones must unlock with a PIN after [`IDLE_LOCK`] without use.
+    pub fn has_pin(&self) -> bool {
+        self.shared.lock().devices.pin().is_some()
+    }
+
+    /// Sets (4 to 12 digits) or clears the phone lock PIN. A new PIN locks no phone at once: each locks once
+    /// idle. Clearing it unlocks every phone.
+    pub fn set_pin(&self, pin: Option<&str>) -> Result<(), &'static str> {
+        let hash = match pin {
+            Some(pin) if !lock::valid_pin(pin) => return Err("The PIN must be 4 to 12 digits."),
+            Some(pin) => Some(lock::PinHash::new(pin)),
+            None => None,
+        };
+        self.shared.lock().devices.set_pin(hash);
+        self.shared.changed();
+        Ok(())
     }
 
     /// Makes a new 6-digit code that lives 120 s; it replaces any earlier code.

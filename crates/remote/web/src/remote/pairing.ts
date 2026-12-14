@@ -191,13 +191,18 @@ export function createPairMachine(deps: PairDeps): PairMachine {
 }
 
 /** What `/api/session` says; `null` when the desktop could not be reached. */
-export async function fetchSession(
-  fetchFn: PairDeps["fetch"],
-): Promise<{ paired: boolean; device?: { id: string; name: string } } | null> {
+export interface Session {
+  paired: boolean;
+  device?: { id: string; name: string };
+  /** The desktop's PIN lock wants the PIN before the socket works. */
+  locked?: boolean;
+}
+
+export async function fetchSession(fetchFn: PairDeps["fetch"]): Promise<Session | null> {
   try {
     const res = await fetchFn("/api/session");
     if (!res.ok) return null;
-    return (await res.json()) as { paired: boolean; device?: { id: string; name: string } };
+    return (await res.json()) as Session;
   } catch {
     return null;
   }

@@ -12,13 +12,17 @@ import ChatPanel from "../ui/components/ChatPanel.vue";
 import FolderPicker from "./FolderPicker.vue";
 import PanelList from "./PanelList.vue";
 
-const emit = defineEmits<{ revoked: [] }>();
+const emit = defineEmits<{ revoked: []; locked: [] }>();
 
 type Route = { view: "list" } | { view: "folders" } | { view: "chat"; panelId: string };
 
 const endpoint = createWsEndpoint({
   url: wsUrl(globalThis.location),
-  checkSession: async () => (await fetchSession((i, o) => fetch(i, o)))?.paired ?? true,
+  checkSession: async () => {
+    const s = await fetchSession((i, o) => fetch(i, o));
+    if (s?.paired && s.locked) return "locked";
+    return s?.paired ?? true;
+  },
 });
 const client = createUiClient(endpoint);
 const { state, stop } = createMaomiState(client, { applyThemeToDocument: true });
@@ -30,6 +34,7 @@ const replaced = ref(false);
 const offLink = client.onMessage((msg) => {
   if (msg.type !== "link") return;
   if (msg.state === "revoked") emit("revoked");
+  else if (msg.state === "locked") emit("locked");
   else if (msg.state === "replaced") replaced.value = true;
   else if (msg.state === "open") replaced.value = false;
 });
@@ -106,7 +111,18 @@ const kick = (): void => {
   if (document.visibilityState !== "hidden" && !replaced.value) endpoint.kick();
 };
 
+// ---- PIN lock: touching the page counts as use (at most one frame a minute) -----------------------------------
+let lastActive = 0;
+const markActive = (): void => {
+  const now = Date.now();
+  if (now - lastActive < 60_000) return;
+  lastActive = now;
+  endpoint.active();
+};
+const activityEvents = ["pointerdown", "keydown", "scroll"] as const;
+
 onMounted(() => {
+  for (const e of activityEvents) window.addEventListener(e, markActive, { capture: true, passive: true });
   history.replaceState({ maomi: { view: "list" } }, "");
   window.addEventListener("popstate", onPop);
   document.addEventListener("visibilitychange", kick);
@@ -115,6 +131,7 @@ onMounted(() => {
   endpoint.connect();
 });
 onBeforeUnmount(() => {
+  for (const e of activityEvents) window.removeEventListener(e, markActive, { capture: true });
   window.removeEventListener("popstate", onPop);
   document.removeEventListener("visibilitychange", kick);
   window.removeEventListener("online", kick);

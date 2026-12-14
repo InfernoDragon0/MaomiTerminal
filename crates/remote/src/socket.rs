@@ -16,7 +16,7 @@ use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 
 use crate::actions::{self, Checked};
 use crate::devices::unix_now;
-use crate::hub::{CLOSE_GOING_AWAY, Outbox, try_acquire};
+use crate::hub::{CLOSE_GOING_AWAY, CLOSE_LOCKED, Outbox, try_acquire};
 use crate::server::Shared;
 use crate::types::ActionError;
 use crate::{ActionReply, Request};
@@ -100,6 +100,20 @@ impl Session {
         let Ok(Value::Object(v)) = serde_json::from_str::<Value>(text) else {
             return;
         };
+        // Every frame counts as a use; a device that went idle in the meantime is shut out instead.
+        {
+            let mut state = self.shared.lock();
+            let now = std::time::Instant::now();
+            if state
+                .locks
+                .is_locked(&self.device_id, state.devices.pin().is_some(), now)
+            {
+                drop(state);
+                self.outbox.close(CLOSE_LOCKED, "locked");
+                return;
+            }
+            state.locks.unlock(&self.device_id, now);
+        }
         match v.get("type").and_then(Value::as_str) {
             Some("ready") => {
                 let mut state = self.shared.lock();

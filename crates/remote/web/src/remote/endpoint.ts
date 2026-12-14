@@ -4,6 +4,8 @@
  * - Sends `ready` first on every open; the server answers `init`.
  * - Reconnects with backoff after a drop. The page starts its chats from an empty state on each new `init`.
  * - Close code 4401 means the token was revoked: no reconnect, subscribers get `link: revoked`.
+ * - Close code 4423 means the desktop's PIN lock closed the socket after idle time: no reconnect, subscribers get
+ *   `link: locked` and the page asks for the PIN. A locked upgrade (423) never opens; `checkSession` says `locked`.
  * - Close code 4409 means a newer page took over: subscribers get `link: replaced` and only `kick()` reconnects, so
  *   two open pages do not keep taking the desktop from each other.
  *   A socket that never opens gets a code-less close (a 401 on the upgrade looks like any network failure), so the
@@ -30,7 +32,7 @@ export interface WsEndpointOptions {
   /** Delay before reconnect attempt `n` (0-based), ms. */
   backoff?: (attempt: number) => number;
   /** Asked when a socket closed without ever opening: `false` = this browser is not paired any more. */
-  checkSession?: () => Promise<boolean>;
+  checkSession?: () => Promise<boolean | "locked">;
   setTimer?: (fn: () => void, ms: number) => unknown;
   clearTimer?: (id: unknown) => void;
 }
@@ -42,6 +44,8 @@ export interface WsEndpoint extends UiEndpoint {
   kick(): void;
   /** Closes for good. */
   close(): void;
+  /** Tells the desktop the user is here, so the PIN lock's idle time starts again. */
+  active(): void;
   readonly connected: boolean;
 }
 
@@ -113,6 +117,11 @@ export function createWsEndpoint(options: WsEndpointOptions): WsEndpoint {
         emit({ type: "link", state: "revoked" });
         return;
       }
+      if (ev.code === 4423) {
+        stopped = true;
+        emit({ type: "link", state: "locked" });
+        return;
+      }
       if (ev.code === 4409) {
         emit({ type: "link", state: "replaced" });
         return;
@@ -124,7 +133,10 @@ export function createWsEndpoint(options: WsEndpointOptions): WsEndpoint {
           .checkSession()
           .then((paired) => {
             if (stopped) return;
-            if (!paired) {
+            if (paired === "locked") {
+              stopped = true;
+              emit({ type: "link", state: "locked" });
+            } else if (!paired) {
               stopped = true;
               emit({ type: "link", state: "revoked" });
             } else scheduleReconnect();
@@ -182,6 +194,9 @@ export function createWsEndpoint(options: WsEndpointOptions): WsEndpoint {
         ws.onclose = null;
         ws.close(1000);
       }
+    },
+    active() {
+      if (socket && socket.readyState === OPEN) socket.send(JSON.stringify({ type: "active" }));
     },
     get connected() {
       return !!socket && socket.readyState === OPEN && everOpened;

@@ -1085,3 +1085,103 @@ async fn a_bad_cert_serves_plain_http_and_says_why() {
     let why = s.remote.https_problem().expect("a reason");
     assert!(why.contains("certificate"), "{why}");
 }
+
+#[tokio::test]
+async fn a_pin_locks_devices_until_they_unlock() {
+    let first = start("lock");
+    assert_eq!(
+        first.remote.set_pin(Some("12")),
+        Err("The PIN must be 4 to 12 digits.")
+    );
+    first.remote.set_pin(Some("2468")).unwrap();
+    assert!(first.remote.has_pin());
+    // Just paired: unlocked.
+    let cookie = first.pair("Phone").await;
+    assert_eq!(
+        first.get("/api/session", Some(&cookie)).await.json()["locked"],
+        false
+    );
+    assert!(first.ws(Some(&cookie), Some(&first.origin())).await.is_ok());
+    first.remote.stop();
+
+    // After a restart every device starts locked; the PIN stays in the device file.
+    let s = start_with("lock", false, |_| {});
+    assert!(s.remote.has_pin());
+    assert_eq!(
+        s.get("/api/session", Some(&cookie)).await.json()["locked"],
+        true
+    );
+    match s.ws(Some(&cookie), Some(&s.origin())).await {
+        Err(WsError::Http(res)) => assert_eq!(res.status(), 423),
+        other => panic!("expected 423, got {:?}", other.map(|_| ())),
+    }
+    let wrong = s
+        .post("/api/unlock", r#"{"pin": "1111"}"#, Some(&cookie))
+        .await;
+    assert_eq!(
+        (wrong.status, wrong.json()["left"].as_u64()),
+        (403, Some(4))
+    );
+    assert_eq!(
+        s.post("/api/unlock", r#"{"pin": "2468"}"#, None)
+            .await
+            .status,
+        401
+    );
+    let right = s
+        .post("/api/unlock", r#"{"pin": "2468"}"#, Some(&cookie))
+        .await;
+    assert_eq!(right.status, 204);
+    assert_eq!(
+        s.get("/api/session", Some(&cookie)).await.json()["locked"],
+        false
+    );
+    s.ready_ws(&cookie).await;
+
+    // Clearing the PIN unlocks everyone.
+    s.remote.set_pin(None).unwrap();
+    assert!(!s.remote.has_pin());
+}
+
+#[tokio::test]
+async fn five_wrong_pins_revoke_the_device() {
+    let first = start("lock-wrong");
+    first.remote.set_pin(Some("2468")).unwrap();
+    let cookie = first.pair("Phone").await;
+    first.remote.stop();
+    let s = start_with("lock-wrong", false, |_| {});
+    for left in (1..5).rev() {
+        let res = s
+            .post("/api/unlock", r#"{"pin": "0000"}"#, Some(&cookie))
+            .await;
+        assert_eq!(res.json()["left"].as_u64(), Some(left));
+    }
+    let last = s
+        .post("/api/unlock", r#"{"pin": "0000"}"#, Some(&cookie))
+        .await;
+    assert_eq!(last.status, 401);
+    assert_eq!(
+        s.get("/api/session", Some(&cookie)).await.json()["paired"],
+        false
+    );
+    assert!(s.remote.devices().is_empty());
+}
+
+#[tokio::test]
+async fn without_a_pin_nothing_locks() {
+    let first = start("lock-none");
+    let cookie = first.pair("Phone").await;
+    first.remote.stop();
+    let s = start_with("lock-none", false, |_| {});
+    assert_eq!(
+        s.get("/api/session", Some(&cookie)).await.json()["locked"],
+        false
+    );
+    assert_eq!(
+        s.post("/api/unlock", r#"{"pin": "1234"}"#, Some(&cookie))
+            .await
+            .status,
+        204
+    );
+    s.ready_ws(&cookie).await;
+}

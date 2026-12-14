@@ -4790,6 +4790,7 @@ dependencies = [
  "hyper-util",
  "if-addrs",
  "rcgen",
+ "ring",
  "rustls",
  "serde",
  "serde_json",

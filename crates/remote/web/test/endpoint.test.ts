@@ -30,7 +30,7 @@ class FakeSocket implements SocketLike {
   }
 }
 
-function setup(extra: { checkSession?: () => Promise<boolean> } = {}) {
+function setup(extra: { checkSession?: () => Promise<boolean | "locked"> } = {}) {
   const sockets: FakeSocket[] = [];
   const timers: { fn: () => void; ms: number; id: number }[] = [];
   let nextTimer = 1;

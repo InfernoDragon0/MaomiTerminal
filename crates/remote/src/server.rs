@@ -22,7 +22,8 @@ use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
 use tokio_tungstenite::tungstenite::protocol::{Role, WebSocketConfig};
 
 use crate::devices::{DeviceStore, decode_token, encode_token, unix_now};
-use crate::hub::{CLOSE_GOING_AWAY, CLOSE_REPLACED, CLOSE_REVOKED, Hub};
+use crate::hub::{CLOSE_GOING_AWAY, CLOSE_LOCKED, CLOSE_REPLACED, CLOSE_REVOKED, Hub};
+use crate::lock::Locks;
 use crate::net::{AddressKind, peer_allowed, wanted_addresses};
 use crate::pairing::{PairState, Pairing, PostOutcome, clean_name, is_pair_id, match_word};
 use crate::tailscale::{Identity, Peer, Refusal, fetch_cert};
@@ -72,6 +73,7 @@ pub struct State {
     pub pairing: Pairing,
     pub devices: DeviceStore,
     pub hub: Hub,
+    pub locks: Locks,
     /// The HTTPS cert of Tailscale listeners, while there is one.
     pub tls: Option<Arc<TlsCert>>,
     /// Why Tailscale is plain HTTP (the cert could not be had); None when HTTPS is served or turned off.
@@ -89,6 +91,7 @@ impl Shared {
                 pairing: Pairing::default(),
                 devices,
                 hub: Hub::default(),
+                locks: Locks::default(),
                 tls: None,
                 tls_problem: None,
             }),
@@ -131,6 +134,14 @@ impl Shared {
 
     pub fn changed(&self) {
         _ = self.notify(Request::Changed);
+    }
+
+    /// True when the device must unlock before its sockets work.
+    pub fn is_locked(&self, device_id: &str) -> bool {
+        let state = self.lock();
+        state
+            .locks
+            .is_locked(device_id, state.devices.pin().is_some(), Instant::now())
     }
 
     /// True when `kind` listeners check peers with Tailscale and serve HTTPS when there is a cert.
@@ -268,6 +279,12 @@ fn sweep(shared: &Shared) {
     let now = Instant::now();
     let (timed_out, code_died) = {
         let mut state = shared.lock();
+        let idle = state.locks.expire(now);
+        if state.devices.pin().is_some() {
+            for id in &idle {
+                state.hub.close_device(id, CLOSE_LOCKED, "locked");
+            }
+        }
         let had = state.pairing.has_code();
         let timed_out = state.pairing.sweep(now);
         (timed_out, had && !state.pairing.has_code())
@@ -654,6 +671,7 @@ async fn handle(
             pair_poll(&ctx, peer_ip, node, &p["/api/pair/".len()..])
         }
         ("POST", "/api/unpair") => unpair(&ctx, device.as_ref()),
+        ("POST", "/api/unlock") => unlock(&ctx, device.as_ref(), &body).await,
         ("GET", "/ws") => match device {
             Some((id, name)) => upgrade(&ctx, &mut req, id, name),
             None => empty(&ctx, StatusCode::UNAUTHORIZED, false),
@@ -725,7 +743,10 @@ fn not_owner(ctx: &Listener, refusal: &Refusal) -> Resp {
 
 fn session(ctx: &Listener, h: &HeaderMap, node: Option<&str>) -> Resp {
     let body = match device_of(&ctx.shared, h, node) {
-        Some((id, name)) => json!({"paired": true, "device": {"id": id, "name": name}}),
+        Some((id, name)) => {
+            let locked = ctx.shared.is_locked(&id);
+            json!({"paired": true, "device": {"id": id, "name": name}, "locked": locked})
+        }
         None => json!({"paired": false}),
     };
     json_resp(ctx, StatusCode::OK, &body)
@@ -789,6 +810,7 @@ fn pair_poll(ctx: &Listener, ip: IpAddr, node: Option<&str>, pair_id: &str) -> R
         pairing,
         devices,
         hub,
+        locks,
         ..
     } = &mut *state;
     // Only the address (and Tailscale node) that posted the code may collect the answer.
@@ -808,6 +830,8 @@ fn pair_poll(ctx: &Listener, ip: IpAddr, node: Option<&str>, pair_id: &str) -> R
             // nothing behind. Later polls answer `expired`.
             request.state = PairState::Expired;
             let (id, token, evicted) = devices.add(&request.name, request.node.clone(), unix_now());
+            // Just allowed on the desktop: no PIN needed now.
+            locks.unlock(&id, Instant::now());
             // A device removed to make room loses its live sockets too, as on revoke.
             for old in &evicted {
                 hub.close_device(old, CLOSE_REVOKED, "revoked");
@@ -830,6 +854,42 @@ fn pair_poll(ctx: &Listener, ip: IpAddr, node: Option<&str>, pair_id: &str) -> R
     }
 }
 
+/// `{"pin"}`: 204 when right (or when no PIN is set); 403 `{"left"}` when wrong; the last wrong PIN revokes the
+/// device (401).
+async fn unlock(ctx: &Listener, device: Option<&(String, String)>, body: &[u8]) -> Resp {
+    let Some((id, _)) = device else {
+        return empty(ctx, StatusCode::UNAUTHORIZED, true);
+    };
+    let pin = serde_json::from_slice::<Value>(body)
+        .ok()
+        .and_then(|v| v.get("pin").and_then(Value::as_str).map(str::to_owned));
+    let Some(pin) = pin.filter(|p| p.len() <= 64) else {
+        return empty(ctx, StatusCode::BAD_REQUEST, true);
+    };
+    let Some(hash) = ctx.shared.lock().devices.pin().cloned() else {
+        return empty(ctx, StatusCode::NO_CONTENT, true);
+    };
+    // PBKDF2 takes a while: off the server's only runtime thread.
+    let right = tokio::task::spawn_blocking(move || hash.verify(&pin))
+        .await
+        .unwrap_or(false);
+    let mut state = ctx.shared.lock();
+    if right {
+        state.locks.unlock(id, Instant::now());
+        drop(state);
+        tracing::info!("remote: device {id} unlocked");
+        return empty(ctx, StatusCode::NO_CONTENT, true);
+    }
+    let left = state.locks.wrong_pin(id);
+    drop(state);
+    if left == 0 {
+        tracing::info!("remote: device {id} revoked after wrong PINs");
+        revoke(&ctx.shared, id);
+        return empty(ctx, StatusCode::UNAUTHORIZED, true);
+    }
+    json_resp(ctx, StatusCode::FORBIDDEN, &json!({"left": left}))
+}
+
 fn unpair(ctx: &Listener, device: Option<&(String, String)>) -> Resp {
     let Some((id, _)) = device else {
         return empty(ctx, StatusCode::UNAUTHORIZED, true);
@@ -842,6 +902,7 @@ fn unpair(ctx: &Listener, device: Option<&(String, String)>) -> Resp {
 pub fn revoke(shared: &Shared, device_id: &str) -> bool {
     let mut state = shared.lock();
     let removed = state.devices.revoke(device_id);
+    state.locks.forget(device_id);
     state.hub.close_device(device_id, CLOSE_REVOKED, "revoked");
     drop(state);
     if removed {
@@ -877,6 +938,12 @@ fn upgrade(
     let shared = ctx.shared.clone();
     let (socket_id, outbox, in_flight) = {
         let mut state = shared.lock();
+        if state
+            .locks
+            .is_locked(&device_id, state.devices.pin().is_some(), Instant::now())
+        {
+            return empty(ctx, StatusCode::LOCKED, false);
+        }
         // Counts sockets still closing too, so a reconnect loop cannot pile them up.
         if state.hub.device_sockets(&device_id) >= SOCKETS_PER_DEVICE {
             return empty(ctx, StatusCode::TOO_MANY_REQUESTS, false);

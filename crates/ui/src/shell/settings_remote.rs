@@ -10,7 +10,7 @@ use gpui_kit::component::{Disableable as _, Sizable as _};
 use gpui_kit::{
     AnyElement, App, AppContext as _, Bounds, ClipboardItem, Context, Entity, FontWeight, Hsla,
     IntoElement, ParentElement as _, Render, SharedString, Styled as _, Subscription, Task, Window,
-    canvas, div, fill, point, px, size,
+    canvas, div, fill, point, prelude::FluentBuilder as _, px, size,
 };
 
 use super::remote::{self, AddressKind, PairingCode, ServedAddress, ServerState};
@@ -25,6 +25,8 @@ const QUIET_ZONE: usize = 4;
 
 pub struct RemoteSection {
     port: Entity<InputState>,
+    pin: Entity<InputState>,
+    pin_error: Option<&'static str>,
     /// Index into the served addresses that the QR points at.
     address: usize,
     /// Redraws once a second while a pairing code is live.
@@ -37,7 +39,17 @@ impl RemoteSection {
         let port = cx.new(|cx| {
             InputState::new(window, cx).default_value(settings::config(cx).remote.port.to_string())
         });
+        let pin = cx.new(|cx| {
+            InputState::new(window, cx)
+                .masked(true)
+                .placeholder("4 to 12 digits")
+        });
         let subscriptions = vec![
+            cx.subscribe_in(&pin, window, |this, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    this.save_pin(window, cx);
+                }
+            }),
             cx.subscribe_in(&port, window, |_, input, event: &InputEvent, window, cx| {
                 // Saved on Enter or leaving the field, so half-typed ports are not applied.
                 if !matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
@@ -57,6 +69,8 @@ impl RemoteSection {
         ];
         let mut this = Self {
             port,
+            pin,
+            pin_error: None,
             address: 0,
             _tick: None,
             _subscriptions: subscriptions,
@@ -65,6 +79,58 @@ impl RemoteSection {
             this.start_ticker(cx);
         }
         this
+    }
+
+    fn save_pin(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.pin.read(cx).value().trim().to_string();
+        self.pin_error = remote::set_pin(cx, Some(&text)).err();
+        if self.pin_error.is_none() {
+            self.pin
+                .update(cx, |input, cx| input.set_value("", window, cx));
+        }
+        cx.notify();
+    }
+
+    fn pin_rows(&self, p: &Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let has_pin = remote::has_pin(cx);
+        let hint = if has_pin {
+            "Phones unlock with this PIN after 15 minutes without use. Enter a new one to change it."
+        } else {
+            "Without a PIN, a paired phone stays unlocked."
+        };
+        let controls = div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .child(div().w(px(140.)).child(Input::new(&self.pin)))
+            .child(
+                Button::new("remote-pin-set")
+                    .small()
+                    .label(if has_pin { "Change" } else { "Set" })
+                    .on_click(cx.listener(|this, _, window, cx| this.save_pin(window, cx))),
+            )
+            .when(has_pin, |d| {
+                d.child(
+                    Button::new("remote-pin-remove")
+                        .small()
+                        .label("Remove")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.pin_error = remote::set_pin(cx, None).err();
+                            cx.notify();
+                        })),
+                )
+            });
+        let mut rows = vec![row("Lock PIN", Some(hint), p, controls.into_any_element())];
+        if let Some(error) = self.pin_error {
+            rows.push(block(
+                p,
+                div()
+                    .text_color(p.err.to_hsla())
+                    .child(error)
+                    .into_any_element(),
+            ));
+        }
+        rows
     }
 
     /// Redraws every second until the code is gone or the page closes.
@@ -271,6 +337,7 @@ impl Render for RemoteSection {
                         .into_any_element(),
                 ));
             }
+            rows.extend(self.pin_rows(p, cx));
             rows.push(self.pairing_block(live_code(cx), &addresses, p, cx));
 
             for request in remote::pairing_requests(cx) {

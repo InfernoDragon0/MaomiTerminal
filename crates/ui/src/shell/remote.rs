@@ -261,6 +261,18 @@ pub(crate) fn tailscale_problem(cx: &App) -> Option<String> {
     server(cx)?.tailscale_problem()
 }
 
+/// Whether phones lock after 15 minutes without use.
+pub(crate) fn has_pin(cx: &App) -> bool {
+    server(cx).is_some_and(|s| s.has_pin())
+}
+
+/// Sets or clears the phone lock PIN. Errors are shown under the field.
+pub(crate) fn set_pin(cx: &App, pin: Option<&str>) -> Result<(), &'static str> {
+    server(cx)
+        .ok_or("Turn Remote control on first.")?
+        .set_pin(pin)
+}
+
 /// Why Tailscale is served over plain HTTP; None while HTTPS is served.
 pub(crate) fn https_problem(cx: &App) -> Option<String> {
     server(cx)?.https_problem()
