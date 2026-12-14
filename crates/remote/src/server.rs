@@ -101,13 +101,19 @@ impl Shared {
 
     /// Counts one more connection from `ip`; None when it already has [`MAX_PER_ADDRESS`].
     fn address_slot(self: &Arc<Self>, ip: IpAddr) -> Option<AddressSlot> {
-        let mut map = self.per_address.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut map = self
+            .per_address
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         let n = map.entry(ip).or_insert(0);
         if *n >= MAX_PER_ADDRESS {
             return None;
         }
         *n += 1;
-        Some(AddressSlot { shared: self.clone(), ip })
+        Some(AddressSlot {
+            shared: self.clone(),
+            ip,
+        })
     }
 
     pub fn lock(&self) -> MutexGuard<'_, State> {
@@ -142,7 +148,11 @@ struct AddressSlot {
 
 impl Drop for AddressSlot {
     fn drop(&mut self) {
-        let mut map = self.shared.per_address.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut map = self
+            .shared
+            .per_address
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         if let Some(n) = map.get_mut(&self.ip) {
             *n -= 1;
             if *n == 0 {

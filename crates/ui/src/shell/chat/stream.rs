@@ -318,7 +318,10 @@ impl Stream {
             // Marked so a phone driving the chat (or a stolen cookie) never passes as the desktop user.
             div()
                 .text_color(p.warn.to_hsla())
-                .child(format!("From phone \u{201c}{device}\u{201d} · {}", format::hm(at)))
+                .child(format!(
+                    "From phone \u{201c}{device}\u{201d} · {}",
+                    format::hm(at)
+                ))
                 .into_any_element()
         } else {
             div()

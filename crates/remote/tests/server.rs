@@ -12,7 +12,7 @@ use maomi_remote::{
     WhoisSource,
 };
 use serde_json::{Value, json};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
@@ -26,6 +26,13 @@ struct Server {
     rx: Receiver<Request>,
     addr: SocketAddr,
     dir: PathBuf,
+    /// Set for an HTTPS server: requests go through TLS to this name.
+    tls: Option<ClientTls>,
+}
+
+struct ClientTls {
+    domain: String,
+    config: Arc<rustls::ClientConfig>,
 }
 
 impl Drop for Server {
@@ -59,6 +66,7 @@ fn start_with(name: &str, fresh: bool, tweak: impl FnOnce(&mut RemoteConfig)) ->
         remote,
         rx,
         dir,
+        tls: None,
     }
 }
 
@@ -90,7 +98,43 @@ async fn raw(
     headers: &[(&str, &str)],
     body: &str,
 ) -> Resp {
-    let mut stream = TcpStream::connect(addr).await.unwrap();
+    let stream = TcpStream::connect(addr).await.unwrap();
+    raw_on(stream, method, path, host, headers, body).await
+}
+
+/// [`raw`] over TLS to `tls.domain`; status 0 when the handshake fails.
+async fn raw_tls(
+    addr: SocketAddr,
+    tls: &ClientTls,
+    method: &str,
+    path: &str,
+    host: Option<&str>,
+    headers: &[(&str, &str)],
+    body: &str,
+) -> Resp {
+    let tcp = TcpStream::connect(addr).await.unwrap();
+    let name = rustls::pki_types::ServerName::try_from(tls.domain.clone()).unwrap();
+    match tokio_rustls::TlsConnector::from(tls.config.clone())
+        .connect(name, tcp)
+        .await
+    {
+        Ok(stream) => raw_on(stream, method, path, host, headers, body).await,
+        Err(_) => Resp {
+            status: 0,
+            headers: vec![],
+            body: String::new(),
+        },
+    }
+}
+
+async fn raw_on<S: AsyncRead + AsyncWrite + Unpin>(
+    mut stream: S,
+    method: &str,
+    path: &str,
+    host: Option<&str>,
+    headers: &[(&str, &str)],
+    body: &str,
+) -> Resp {
     let mut text = format!("{method} {path} HTTP/1.1\r\n");
     if let Some(host) = host {
         text.push_str(&format!("Host: {host}\r\n"));
@@ -127,11 +171,23 @@ async fn raw(
 
 impl Server {
     fn host(&self) -> String {
-        self.addr.to_string()
+        match &self.tls {
+            Some(tls) => format!("{}:{}", tls.domain, self.addr.port()),
+            None => self.addr.to_string(),
+        }
     }
 
     fn origin(&self) -> String {
-        format!("http://{}", self.addr)
+        let scheme = if self.tls.is_some() { "https" } else { "http" };
+        format!("{scheme}://{}", self.host())
+    }
+
+    async fn send(&self, method: &str, path: &str, headers: &[(&str, &str)], body: &str) -> Resp {
+        let host = self.host();
+        match &self.tls {
+            Some(tls) => raw_tls(self.addr, tls, method, path, Some(&host), headers, body).await,
+            None => raw(self.addr, method, path, Some(&host), headers, body).await,
+        }
     }
 
     async fn get(&self, path: &str, cookie: Option<&str>) -> Resp {
@@ -140,7 +196,7 @@ impl Server {
         if let Some(c) = &cookie {
             headers.push(("Cookie", c.as_str()));
         }
-        raw(self.addr, "GET", path, Some(&self.host()), &headers, "").await
+        self.send("GET", path, &headers, "").await
     }
 
     async fn post(&self, path: &str, body: &str, cookie: Option<&str>) -> Resp {
@@ -153,7 +209,7 @@ impl Server {
         if let Some(c) = &cookie {
             headers.push(("Cookie", c.as_str()));
         }
-        raw(self.addr, "POST", path, Some(&self.host()), &headers, body).await
+        self.send("POST", path, &headers, body).await
     }
 
     /// The next request other than `Changed`.
@@ -218,6 +274,8 @@ impl Server {
                 && cookie.contains("SameSite=Strict")
                 && cookie.contains("Max-Age=5184000")
         );
+        // Secure exactly when served over HTTPS.
+        assert_eq!(cookie.contains("; Secure"), self.tls.is_some(), "{cookie}");
         let value = cookie
             .split(';')
             .next()
@@ -627,14 +685,25 @@ async fn the_newest_page_replaces_the_others() {
     // The replaced socket leaves the hub just after its close frame is sent.
     let mut connected = Vec::new();
     for _ in 0..50 {
-        connected = s.remote.devices().into_iter().map(|d| (d.name, d.connected)).collect();
+        connected = s
+            .remote
+            .devices()
+            .into_iter()
+            .map(|d| (d.name, d.connected))
+            .collect();
         if connected.contains(&("Phone".into(), false)) {
             break;
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    assert!(connected.contains(&("Tablet".into(), true)), "{connected:?}");
-    assert!(connected.contains(&("Phone".into(), false)), "{connected:?}");
+    assert!(
+        connected.contains(&("Tablet".into(), true)),
+        "{connected:?}"
+    );
+    assert!(
+        connected.contains(&("Phone".into(), false)),
+        "{connected:?}"
+    );
 }
 
 #[tokio::test]
@@ -915,4 +984,98 @@ async fn a_cookie_works_only_from_the_node_it_paired_from() {
         lan.get("/api/session", Some(&cookie)).await.json()["paired"],
         true
     );
+}
+
+/// An HTTPS server like [`start_tailscale`] (peers of account 1) with a self-signed cert for `domain`.
+fn start_https(name: &str, domain: &str) -> Server {
+    let cert = rcgen::generate_simple_self_signed(vec![domain.to_owned()]).unwrap();
+    let pem = format!("{}{}", cert.cert.pem(), cert.key_pair.serialize_pem());
+    let mut s = start_with(name, true, |c| {
+        c.loopback_as_tailscale = true;
+        c.tls = TlsSource::Fixed {
+            domain: domain.to_owned(),
+            pem: pem.into_bytes(),
+        };
+        c.whois = WhoisSource::Fake {
+            own_user: 1,
+            peers: Arc::new(|_| {
+                Some(TailscalePeer {
+                    node: "nPhone".into(),
+                    user: Some(1),
+                    device: "pixel".into(),
+                    login: "me@example.com".into(),
+                })
+            }),
+        };
+    });
+    let mut roots = rustls::RootCertStore::empty();
+    roots.add(cert.cert.der().clone()).unwrap();
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let config = rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    s.tls = Some(ClientTls {
+        domain: domain.to_owned(),
+        config: Arc::new(config),
+    });
+    s
+}
+
+#[tokio::test]
+async fn https_serves_the_ts_net_name_with_a_secure_cookie() {
+    let domain = "pc.tail0000.ts.net";
+    let s = start_https("https", domain);
+    let port = s.addr.port();
+    assert_eq!(
+        s.remote.addresses()[0].url,
+        format!("https://{domain}:{port}")
+    );
+    assert_eq!(s.remote.https_problem(), None);
+    assert_eq!(s.get("/", None).await.status, 200);
+
+    // Over TLS, only the ts.net name is a valid Host.
+    let tls = s.tls.as_ref().unwrap();
+    let by_ip = s.addr.to_string();
+    let res = raw_tls(s.addr, tls, "GET", "/", Some(&by_ip), &[], "").await;
+    assert_eq!(res.status, 403);
+    // Plain HTTP on the HTTPS port gets no answer.
+    let plain = raw(s.addr, "GET", "/", Some(&s.host()), &[], "").await;
+    assert_eq!(plain.status, 0);
+    // An http:// Origin is refused on POST.
+    let http_origin = format!("http://{}", s.host());
+    let res = s
+        .send(
+            "POST",
+            "/api/pair",
+            &[
+                ("Origin", http_origin.as_str()),
+                ("Content-Type", "application/json"),
+            ],
+            r#"{"code": "000000", "name": "x"}"#,
+        )
+        .await;
+    assert_eq!(res.status, 403);
+
+    // Pairing works over HTTPS and its cookie is Secure (checked in `pair`).
+    let cookie = s.pair("Phone").await;
+    assert_eq!(
+        s.get("/api/session", Some(&cookie)).await.json()["paired"],
+        true
+    );
+}
+
+#[tokio::test]
+async fn a_bad_cert_serves_plain_http_and_says_why() {
+    let s = start_with("https-bad", true, |c| {
+        c.loopback_as_tailscale = true;
+        c.tls = TlsSource::Fixed {
+            domain: "pc.tail0000.ts.net".into(),
+            pem: b"not a cert".to_vec(),
+        };
+    });
+    assert!(s.remote.addresses()[0].url.starts_with("http://"));
+    let why = s.remote.https_problem().expect("a reason");
+    assert!(why.contains("certificate"), "{why}");
 }

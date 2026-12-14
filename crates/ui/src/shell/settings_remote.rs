@@ -257,6 +257,9 @@ impl Render for RemoteSection {
         if running {
             let addresses = remote::addresses(cx);
             rows.push(addresses_block(&addresses, p));
+            if let Some(line) = https_line(&addresses, remote::https_problem(cx), p) {
+                rows.push(line);
+            }
             if let Some(problem) = remote::tailscale_problem(cx) {
                 rows.push(block(
                     p,
@@ -421,6 +424,32 @@ fn addresses_block(addresses: &[ServedAddress], p: &Palette) -> AnyElement {
     )
 }
 
+/// The HTTPS state of the Tailscale addresses; None when none is served.
+fn https_line(
+    addresses: &[ServedAddress],
+    problem: Option<String>,
+    p: &Palette,
+) -> Option<AnyElement> {
+    let tailscale = addresses
+        .iter()
+        .find(|a| a.kind == AddressKind::Tailscale)?;
+    let (color, text) = match problem {
+        Some(why) => (
+            p.warn.to_hsla(),
+            format!("Tailscale uses plain HTTP: {why}."),
+        ),
+        None if tailscale.url.starts_with("https://") => (
+            p.muted.to_hsla(),
+            "HTTPS with this PC's Tailscale certificate. Tailscale renews it.".to_owned(),
+        ),
+        None => return None,
+    };
+    Some(block(
+        p,
+        div().text_color(color).child(text).into_any_element(),
+    ))
+}
+
 fn kind_label(kind: AddressKind) -> &'static str {
     match kind {
         AddressKind::Tailscale => "Tailscale",
@@ -465,17 +494,23 @@ pub(crate) fn pairing_prompt(request: &remote::PairingRequest, cx: &App) -> AnyE
                 .gap(px(6.))
                 .pt(px(2.))
                 .child(
-                    Button::new(SharedString::from(format!("remote-allow-{}", request.pair_id)))
-                        .small()
-                        .primary()
-                        .label("Allow")
-                        .on_click(move |_, _, cx| remote::decide_pairing(&allow_id, true, cx)),
+                    Button::new(SharedString::from(format!(
+                        "remote-allow-{}",
+                        request.pair_id
+                    )))
+                    .small()
+                    .primary()
+                    .label("Allow")
+                    .on_click(move |_, _, cx| remote::decide_pairing(&allow_id, true, cx)),
                 )
                 .child(
-                    Button::new(SharedString::from(format!("remote-deny-{}", request.pair_id)))
-                        .small()
-                        .label("Deny")
-                        .on_click(move |_, _, cx| remote::decide_pairing(&deny_id, false, cx)),
+                    Button::new(SharedString::from(format!(
+                        "remote-deny-{}",
+                        request.pair_id
+                    )))
+                    .small()
+                    .label("Deny")
+                    .on_click(move |_, _, cx| remote::decide_pairing(&deny_id, false, cx)),
                 ),
         )
         .into_any_element()

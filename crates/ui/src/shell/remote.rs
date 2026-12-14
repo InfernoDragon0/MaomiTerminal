@@ -261,6 +261,11 @@ pub(crate) fn tailscale_problem(cx: &App) -> Option<String> {
     server(cx)?.tailscale_problem()
 }
 
+/// Why Tailscale is served over plain HTTP; None while HTTPS is served.
+pub(crate) fn https_problem(cx: &App) -> Option<String> {
+    server(cx)?.https_problem()
+}
+
 /// Makes a new 6-digit code (120 s; replaces the last one). None while the server is off.
 pub(crate) fn begin_pairing(cx: &mut App) -> Option<PairingCode> {
     let code = server(cx)?.begin_pairing();
@@ -764,7 +769,9 @@ fn run_command(
             if answered.is_ok() {
                 let folder = folder_name(&facts.cwd);
                 phone_toast(
-                    format!("\u{201c}{device}\u{201d} answered a prompt in the Claude tab at {folder}."),
+                    format!(
+                        "\u{201c}{device}\u{201d} answered a prompt in the Claude tab at {folder}."
+                    ),
                     cx,
                 );
             }
@@ -792,7 +799,10 @@ fn run_command(
             });
             if closed {
                 phone_toast(
-                    format!("\u{201c}{device}\u{201d} closed the Claude tab at {}.", folder_name(&facts.cwd)),
+                    format!(
+                        "\u{201c}{device}\u{201d} closed the Claude tab at {}.",
+                        folder_name(&facts.cwd)
+                    ),
                     cx,
                 );
                 reply.send(Ok(Value::Null));
@@ -838,7 +848,11 @@ fn run_command(
                         "sessionId is not a session of this folder",
                     )));
                 }
-                let what = if resume.is_some() { "resumed a session" } else { "started a new chat" };
+                let what = if resume.is_some() {
+                    "resumed a session"
+                } else {
+                    "started a new chat"
+                };
                 cx.update(|cx| {
                     chat.update(cx, |c, cx| c.remote_switch(resume, cx));
                     phone_toast(
@@ -855,7 +869,9 @@ fn run_command(
                 .read(cx)
                 .remote_plans()
                 .into_iter()
-                .map(|(id, title, progress)| json!({"id": id, "title": title, "progress": progress}))
+                .map(
+                    |(id, title, progress)| json!({"id": id, "title": title, "progress": progress}),
+                )
                 .collect();
             reply.send(Ok(json!(plans)));
         }

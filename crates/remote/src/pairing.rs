@@ -317,14 +317,16 @@ fn new_pair_id() -> String {
 }
 
 const MATCH_ADJECTIVES: [&str; 32] = [
-    "amber", "brave", "calm", "cosy", "crisp", "dusky", "eager", "fuzzy", "gentle", "golden", "happy", "jolly",
-    "lucky", "mellow", "merry", "misty", "nimble", "olive", "plucky", "quiet", "rosy", "rusty", "silver", "sleepy",
-    "snowy", "sunny", "swift", "tidy", "velvet", "witty", "zesty", "breezy",
+    "amber", "brave", "calm", "cosy", "crisp", "dusky", "eager", "fuzzy", "gentle", "golden",
+    "happy", "jolly", "lucky", "mellow", "merry", "misty", "nimble", "olive", "plucky", "quiet",
+    "rosy", "rusty", "silver", "sleepy", "snowy", "sunny", "swift", "tidy", "velvet", "witty",
+    "zesty", "breezy",
 ];
 const MATCH_ANIMALS: [&str; 32] = [
-    "badger", "beaver", "bunny", "cat", "corgi", "crane", "deer", "dove", "ferret", "finch", "fox", "gecko", "goose",
-    "hedgehog", "heron", "koala", "lemur", "lynx", "marten", "mole", "moth", "newt", "otter", "owl", "panda",
-    "puffin", "quail", "raccoon", "robin", "seal", "stoat", "wolf",
+    "badger", "beaver", "bunny", "cat", "corgi", "crane", "deer", "dove", "ferret", "finch", "fox",
+    "gecko", "goose", "hedgehog", "heron", "koala", "lemur", "lynx", "marten", "mole", "moth",
+    "newt", "otter", "owl", "panda", "puffin", "quail", "raccoon", "robin", "seal", "stoat",
+    "wolf",
 ];
 
 /// Two words the phone page and the desktop's Allow prompt both show for one request ("sunny otter"). A code
@@ -481,7 +483,10 @@ mod tests {
         assert_eq!(match_word(&id), match_word(&id));
         assert_eq!(match_word(&id).split(' ').count(), 2);
         // 0x00 0x21 -> first adjective, animal 1.
-        assert_eq!(match_word(&URL_SAFE_NO_PAD.encode([0u8, 0x21, 0])), "amber beaver");
+        assert_eq!(
+            match_word(&URL_SAFE_NO_PAD.encode([0u8, 0x21, 0])),
+            "amber beaver"
+        );
     }
 
     #[test]

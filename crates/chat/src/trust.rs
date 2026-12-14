@@ -41,7 +41,9 @@ fn too_broad(folder: &str, home: Option<&str>) -> bool {
     let drive_root = parts.len() == 1 && parts[0].len() == 2 && parts[0].ends_with(':');
     let holds_home = home.is_some_and(|h| {
         let h = h.trim_end_matches('/');
-        h == folder || h.strip_prefix(folder).is_some_and(|rest| rest.starts_with('/'))
+        h == folder
+            || h.strip_prefix(folder)
+                .is_some_and(|rest| rest.starts_with('/'))
     });
     drive_root || holds_home
 }
@@ -157,7 +159,12 @@ mod tests {
         }});
         let ok = |f: &str| !too_broad(f, home);
         assert!(!trusted_with(Path::new("c:/anything"), Some(&c), &[], ok));
-        assert!(trusted_with(Path::new("f:/Work/Trusted/sub"), Some(&c), &[], ok));
+        assert!(trusted_with(
+            Path::new("f:/Work/Trusted/sub"),
+            Some(&c),
+            &[],
+            ok
+        ));
         // The desktop check still honours the broad entry.
         assert!(trusted_by(Path::new("c:/anything"), Some(&c), &[]));
     }

@@ -634,12 +634,33 @@ mod tests {
 
     #[test]
     fn tab_session_and_plan_calls_name_a_pane() {
-        for name in ["remoteClosePanel", "chatSessions", "chatPlans", "chatSwitch"] {
-            assert!(matches!(ok(name, json!([CHAT])), Checked::App { panel_id: Some(_), .. }), "{name}");
-            assert_eq!(err(name, json!(["c-ffffffffffff"])), "unknown-chat", "{name}");
+        for name in [
+            "remoteClosePanel",
+            "chatSessions",
+            "chatPlans",
+            "chatSwitch",
+        ] {
+            assert!(
+                matches!(
+                    ok(name, json!([CHAT])),
+                    Checked::App {
+                        panel_id: Some(_),
+                        ..
+                    }
+                ),
+                "{name}"
+            );
+            assert_eq!(
+                err(name, json!(["c-ffffffffffff"])),
+                "unknown-chat",
+                "{name}"
+            );
         }
         assert!(matches!(
-            ok("chatSwitch", json!([CHAT, "0b4c1d2e-aaaa-bbbb-cccc-0123456789ab"])),
+            ok(
+                "chatSwitch",
+                json!([CHAT, "0b4c1d2e-aaaa-bbbb-cccc-0123456789ab"])
+            ),
             Checked::App { .. }
         ));
         assert_eq!(err("chatSwitch", json!([CHAT, "../x"])), "bad-request");

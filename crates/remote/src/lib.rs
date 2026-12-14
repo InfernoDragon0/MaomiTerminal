@@ -72,8 +72,7 @@ impl RemoteConfig {
         Self {
             port,
             lan,
-            loopback: cfg!(debug_assertions)
-                && std::env::var(LOOPBACK_ENV).is_ok_and(|v| v == "1"),
+            loopback: cfg!(debug_assertions) && std::env::var(LOOPBACK_ENV).is_ok_and(|v| v == "1"),
             interfaces: true,
             devices_file,
             app_version: app_version.into(),
