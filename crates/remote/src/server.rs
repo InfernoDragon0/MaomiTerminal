@@ -1050,14 +1050,18 @@ fn unlock_with_passkey(ctx: &Listener, id: &str, answer: &Value) -> Resp {
     };
     let mut state = ctx.shared.lock();
     let now = Instant::now();
-    let challenge = state.locks.take_challenge(id, Purpose::Unlock, now);
+    // No live challenge (expired, used, or replaced by a newer one): nothing was checked, so it is no wrong try.
+    // A replayed answer ends here too and can never pass.
+    let Some(challenge) = state.locks.take_challenge(id, Purpose::Unlock, now) else {
+        return empty(ctx, StatusCode::CONFLICT, true);
+    };
     let stored = state
         .devices
         .get(id)
         .and_then(|d| d.passkeys.iter().find(|p| p.id == cred))
         .cloned();
-    let checked = match (challenge, stored) {
-        (Some(challenge), Some(key)) => {
+    let checked = match stored {
+        Some(key) => {
             let want = Expected {
                 challenge: &challenge,
                 rp_id: &rp_id,
@@ -1072,8 +1076,7 @@ fn unlock_with_passkey(ctx: &Listener, id: &str, answer: &Value) -> Resp {
                 &want,
             )
         }
-        (None, _) => Err("no live challenge"),
-        (_, None) => Err("unknown passkey"),
+        None => Err("unknown passkey"),
     };
     match checked {
         Ok(count) => {

@@ -1373,12 +1373,9 @@ async fn a_passkey_unlocks_and_answers_once() {
         s.get("/api/session", Some(&cookie)).await.json()["locked"],
         false
     );
-    // A replayed answer has no challenge left: it counts as a wrong try.
+    // A replayed answer has no challenge left: refused without a check, so no wrong try is counted.
     let replay = s.post("/api/unlock", &body, Some(&cookie)).await;
-    assert_eq!(
-        (replay.status, replay.json()["left"].as_u64()),
-        (403, Some(4))
-    );
+    assert_eq!(replay.status, 409);
 
     // Another key with the same id is refused.
     let options = s
@@ -1397,7 +1394,7 @@ async fn a_passkey_unlocks_and_answers_once() {
             Some(&cookie),
         )
         .await;
-    assert_eq!(res.status, 403);
+    assert_eq!((res.status, res.json()["left"].as_u64()), (403, Some(4)));
 
     // Settings can forget it; the PIN still unlocks.
     let id = s.remote.devices()[0].id.clone();

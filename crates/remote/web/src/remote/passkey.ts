@@ -66,15 +66,66 @@ function post(path: string, body: unknown): Promise<Response> {
   });
 }
 
-async function options(purpose: "register" | "unlock"): Promise<PasskeyOptions | null> {
-  const res = await post("/api/passkey/options", { purpose });
-  return res.ok ? ((await res.json()) as PasskeyOptions) : null;
+export type Purpose = "register" | "unlock";
+
+async function options(purpose: Purpose): Promise<PasskeyOptions | null> {
+  try {
+    const res = await post("/api/passkey/options", { purpose });
+    return res.ok ? ((await res.json()) as PasskeyOptions) : null;
+  } catch {
+    return null;
+  }
 }
 
-/** Makes a passkey for this phone; null when it worked, else a line to show. */
-export async function registerPasskey(): Promise<string | null> {
+/** The server's challenge lives 120 s; one older than this is fetched again. */
+const FRESH_MS = 90_000;
+
+export interface Preloaded {
+  /** The challenge to answer now. Each one answers once. */
+  take(): Promise<PasskeyOptions | null>;
+  /** Fetches the next challenge. Call it once the taken one was answered: a new one replaces it on the server. */
+  refresh(): void;
+}
+
+/**
+ * Fetches the challenge before the tap. iOS allows Face ID only right after a tap, and a slow fetch in between
+ * makes it refuse. The server keeps one challenge per device, so `take` waits for a fetch still on its way.
+ */
+export function preloadOptions(
+  purpose: Purpose,
+  fetchOptions: (p: Purpose) => Promise<PasskeyOptions | null> = options,
+  now: () => number = Date.now,
+): Preloaded {
+  let current: { o: PasskeyOptions; at: number } | null = null;
+  let pending: Promise<void> | null = null;
+  const load = (): Promise<void> => {
+    pending ??= fetchOptions(purpose)
+      .then((o) => {
+        current = o ? { o, at: now() } : null;
+      })
+      .finally(() => {
+        pending = null;
+      });
+    return pending;
+  };
+  void load();
+  return {
+    async take() {
+      if (pending) await pending;
+      if (!current || now() - current.at > FRESH_MS) await load();
+      const o = current?.o ?? null;
+      current = null;
+      return o;
+    },
+    refresh() {
+      void load();
+    },
+  };
+}
+
+/** Makes a passkey for this phone with preloaded register options; null when it worked, else a line to show. */
+export async function registerPasskey(o: PasskeyOptions | null): Promise<string | null> {
   try {
-    const o = await options("register");
     if (!o) return "The desktop did not start the setup. Try again.";
     const cred = (await navigator.credentials.create({ publicKey: creationOptions(o) })) as PublicKeyCredential | null;
     if (!cred) return "Setup was cancelled.";
@@ -90,8 +141,7 @@ export async function registerPasskey(): Promise<string | null> {
 }
 
 /** Asks for the passkey and sends the answer to `/api/unlock`; null when Face ID was cancelled or failed. */
-export async function unlockWithPasskey(): Promise<Response | null> {
-  const o = await options("unlock");
+export async function unlockWithPasskey(o: PasskeyOptions | null): Promise<Response | null> {
   if (!o) return null;
   let cred: PublicKeyCredential | null;
   try {

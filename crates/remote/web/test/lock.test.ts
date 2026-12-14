@@ -101,3 +101,29 @@ describe("passkey options", () => {
     expect(r.userVerification).toBe("required");
   });
 });
+
+import { preloadOptions, type PasskeyOptions } from "../src/remote/passkey.js";
+
+describe("preloaded challenges", () => {
+  const opts = (n: number): PasskeyOptions => ({ challenge: `c${n}`, rpId: "x", credentials: [], user: { id: "", name: "" } });
+
+  it("fetches before the tap, answers each challenge once, and refreshes only when asked", async () => {
+    let calls = 0;
+    let clock = 0;
+    const pre = preloadOptions("unlock", async () => opts(++calls), () => clock);
+    expect(calls).toBe(1);
+    expect((await pre.take())?.challenge).toBe("c1");
+    expect(calls).toBe(1);
+    // Taken: the next take fetches again (no background fetch while the first is being answered).
+    expect((await pre.take())?.challenge).toBe("c2");
+    pre.refresh();
+    await Promise.resolve();
+    expect((await pre.take())?.challenge).toBe("c3");
+    expect(calls).toBe(3);
+    // A stale one is fetched again.
+    pre.refresh();
+    await Promise.resolve();
+    clock = 100_000;
+    expect((await pre.take())?.challenge).toBe("c5");
+  });
+});
