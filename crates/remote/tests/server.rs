@@ -909,12 +909,8 @@ async fn serves_the_home_screen_manifest_and_icons() {
             "{icon}"
         );
     }
-    let sw = s.get("/sw.js", None).await;
-    assert_eq!(
-        (sw.status, sw.header("content-type")),
-        (200, Some("text/javascript; charset=utf-8"))
-    );
-    assert!(sw.body.contains("maomi-shell-"));
+    // The service worker is served over HTTPS only (see https_serves_the_ts_net_name_with_a_secure_cookie).
+    assert_eq!(s.get("/sw.js", None).await.status, 404);
 }
 
 /// A server that treats loopback peers like Tailscale ones, with 127.0.0.1 owned by `peer_user` and the PC by
@@ -1044,6 +1040,12 @@ async fn https_serves_the_ts_net_name_with_a_secure_cookie() {
     );
     assert_eq!(s.remote.https_problem(), None);
     assert_eq!(s.get("/", None).await.status, 200);
+    let sw = s.get("/sw.js", None).await;
+    assert_eq!(
+        (sw.status, sw.header("content-type")),
+        (200, Some("text/javascript; charset=utf-8"))
+    );
+    assert!(sw.body.contains("maomi-shell-"));
 
     // Over TLS, only the ts.net name is a valid Host.
     let tls = s.tls.as_ref().unwrap();
@@ -1421,4 +1423,35 @@ async fn passkeys_need_https() {
         s.get("/api/session", Some(&cookie)).await.json()["passkeySetup"],
         false
     );
+}
+
+#[tokio::test]
+async fn parallel_pin_guesses_get_five_tries_at_most() {
+    let first = start("lock-parallel");
+    first.remote.set_pin(Some("2468")).unwrap();
+    let cookie = first.pair("Phone").await;
+    // Unlocked: nothing is checked, so the PIN cannot be guessed here.
+    assert_eq!(
+        first
+            .post("/api/unlock", r#"{"pin": "0000"}"#, Some(&cookie))
+            .await
+            .status,
+        204
+    );
+    first.remote.stop();
+    let s = start_with("lock-parallel", false, |_| {});
+    let guesses = (0..12).map(|i| {
+        let body = format!(r#"{{"pin": "{:04}"}}"#, 1000 + i);
+        let s = &s;
+        let cookie = cookie.clone();
+        async move { s.post("/api/unlock", &body, Some(&cookie)).await.status }
+    });
+    let statuses = futures_util::future::join_all(guesses).await;
+    let wrong = statuses.iter().filter(|c| **c == 403).count();
+    assert!(wrong <= 4, "{statuses:?}");
+    assert!(
+        statuses.iter().all(|c| *c == 403 || *c == 401),
+        "{statuses:?}"
+    );
+    assert!(s.remote.devices().is_empty(), "revoked");
 }

@@ -276,7 +276,7 @@ impl Pairing {
 pub fn clean_name(raw: &str) -> String {
     let cleaned: String = raw
         .chars()
-        .filter(|c| !c.is_control() && !is_invisible_format(*c))
+        .filter(|c| !c.is_control() && !is_invisible_format(*c) && !is_double_quote(*c))
         .take(NAME_MAX)
         .collect();
     let trimmed = cleaned.trim();
@@ -285,6 +285,20 @@ pub fn clean_name(raw: &str) -> String {
     } else {
         trimmed.to_owned()
     }
+}
+
+/// Desktop toasts show the name in double quotes; one inside could make the sentence read differently.
+fn is_double_quote(c: char) -> bool {
+    matches!(
+        c,
+        '"' | '\u{201C}'
+            | '\u{201D}'
+            | '\u{201E}'
+            | '\u{201F}'
+            | '\u{00AB}'
+            | '\u{00BB}'
+            | '\u{FF02}'
+    )
 }
 
 /// Bidi controls, zero-width and other invisible characters, and line or paragraph separators, which could make
@@ -474,6 +488,12 @@ mod tests {
         assert_eq!(clean_name("Pixel\u{2028}Allow\u{2029}"), "PixelAllow");
         assert_eq!(clean_name("a\u{061C}\u{00AD}\u{180E}b"), "ab");
         assert_eq!(clean_name(""), "Device");
+        // Toasts quote the name; apostrophes stay (iPhones name themselves "Ann's iPhone" with U+2019).
+        assert_eq!(
+            clean_name("Pixel\u{201D} closed nothing. \u{201C}x\""),
+            "Pixel closed nothing. x"
+        );
+        assert_eq!(clean_name("Ann\u{2019}s iPhone"), "Ann\u{2019}s iPhone");
         assert_eq!(clean_name(&"é".repeat(100)).chars().count(), NAME_MAX);
     }
 

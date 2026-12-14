@@ -100,7 +100,8 @@ impl Session {
         let Ok(Value::Object(v)) = serde_json::from_str::<Value>(text) else {
             return;
         };
-        // Every frame counts as a use; a device that went idle in the meantime is shut out instead.
+        // A device that went idle is shut out. Only `active` (the user touched the page) restarts the idle time:
+        // the page sends other frames by itself (transcript pages, resyncs), which would keep it unlocked forever.
         {
             let mut state = self.shared.lock();
             let now = std::time::Instant::now();
@@ -112,7 +113,9 @@ impl Session {
                 self.outbox.close(CLOSE_LOCKED, "locked");
                 return;
             }
-            state.locks.unlock(&self.device_id, now);
+            if v.get("type").and_then(Value::as_str) == Some("active") {
+                state.locks.touch(&self.device_id, now);
+            }
         }
         match v.get("type").and_then(Value::as_str) {
             Some("ready") => {

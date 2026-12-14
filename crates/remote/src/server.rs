@@ -282,9 +282,19 @@ fn sweep(shared: &Shared) {
     let now = Instant::now();
     let (timed_out, code_died) = {
         let mut state = shared.lock();
-        let idle = state.locks.expire(now);
+        // Every tick, not only when a device goes idle: a PIN set later locks devices that were idle already.
+        state.locks.expire(now);
         if state.devices.pin().is_some() {
-            for id in &idle {
+            let locked: Vec<String> = state
+                .devices
+                .list()
+                .iter()
+                .filter(|d| {
+                    state.hub.device_sockets(&d.id) > 0 && state.locks.is_locked(&d.id, true, now)
+                })
+                .map(|d| d.id.clone())
+                .collect();
+            for id in &locked {
                 state.hub.close_device(id, CLOSE_LOCKED, "locked");
             }
         }
@@ -666,7 +676,7 @@ async fn handle(
     let res = match (method.as_str(), path.as_str()) {
         ("GET", "/") => asset(&ctx, "index.html"),
         // At the root so its scope covers the whole page.
-        ("GET", "/sw.js") => asset(&ctx, "sw.js"),
+        ("GET", "/sw.js") if ctx.tls => asset(&ctx, "sw.js"),
         ("GET", p) if p.starts_with("/assets/") => asset(&ctx, &p[1..]),
         ("GET", "/api/session") => session(&ctx, req.headers(), node),
         ("POST", "/api/pair") => pair_post(&ctx, peer_ip, peer.as_ref(), &body),
@@ -885,22 +895,36 @@ async fn unlock(ctx: &Listener, device: Option<&(String, String)>, body: &[u8]) 
     let Some(pin) = pin.filter(|p| p.len() <= 64) else {
         return empty(ctx, StatusCode::BAD_REQUEST, true);
     };
-    let Some(hash) = ctx.shared.lock().devices.pin().cloned() else {
-        return empty(ctx, StatusCode::NO_CONTENT, true);
+    let (hash, left) = {
+        let mut state = ctx.shared.lock();
+        let Some(hash) = state.devices.pin().cloned() else {
+            return empty(ctx, StatusCode::NO_CONTENT, true);
+        };
+        // Unlocked already: nothing to check, so the PIN cannot be guessed through an unlocked device.
+        if !state.locks.is_locked(id, true, Instant::now()) {
+            return empty(ctx, StatusCode::NO_CONTENT, true);
+        }
+        (hash, state.locks.begin_try(id))
+    };
+    let Some(left) = left else {
+        revoke(&ctx.shared, id);
+        return empty(ctx, StatusCode::UNAUTHORIZED, true);
     };
     // PBKDF2 takes a while: off the server's only runtime thread.
     let right = tokio::task::spawn_blocking(move || hash.verify(&pin))
         .await
         .unwrap_or(false);
-    let mut state = ctx.shared.lock();
     if right {
-        state.locks.unlock(id, Instant::now());
-        drop(state);
+        ctx.shared.lock().locks.unlock(id, Instant::now());
         tracing::info!("remote: device {id} unlocked");
         return empty(ctx, StatusCode::NO_CONTENT, true);
     }
-    drop(state);
-    wrong_try(ctx, id)
+    if left == 0 {
+        tracing::info!("remote: device {id} revoked after wrong unlocks");
+        revoke(&ctx.shared, id);
+        return empty(ctx, StatusCode::UNAUTHORIZED, true);
+    }
+    json_resp(ctx, StatusCode::FORBIDDEN, &json!({"left": left}))
 }
 
 /// Counts a failed unlock (PIN or passkey): 403 `{"left"}`, or 401 once the last try revoked the device.

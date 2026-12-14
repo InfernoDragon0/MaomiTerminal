@@ -505,7 +505,22 @@ pub fn normalize_agent_id(id: &str) -> &str {
     }
 }
 
-/// Recent sessions of `cwd`'s project, newest first: (session id, modified ms, first prompt).
+/// Files looked at to find `max` sessions of the folder (project folders can be shared, see `recent_sessions`).
+const SESSION_SCAN: usize = 200;
+
+/// The same folder: separators and, on Windows, letter case do not matter.
+fn same_folder(a: &str, b: &str) -> bool {
+    let norm = |p: &str| {
+        let p = p.replace('\\', "/");
+        let p = p.trim_end_matches('/').to_owned();
+        if cfg!(windows) { p.to_lowercase() } else { p }
+    };
+    norm(a) == norm(b)
+}
+
+/// Recent sessions that ran in `cwd`, newest first: (session id, modified ms, first prompt). Claude Code maps
+/// every non-alphanumeric character to `-` (and cuts long names), so one project folder can hold sessions of
+/// several folders: each session's own `cwd` decides.
 pub fn recent_sessions(cwd: &str, max: usize) -> Vec<(String, u64, String)> {
     let Some(dir) = project_dir(cwd) else {
         return Vec::new();
@@ -530,20 +545,37 @@ pub fn recent_sessions(cwd: &str, max: usize) -> Vec<(String, u64, String)> {
         })
         .collect();
     files.sort_by_key(|f| std::cmp::Reverse(f.1));
-    files.truncate(max);
+    files.truncate(SESSION_SCAN);
     files
         .into_iter()
-        .map(|(id, ms, path)| {
-            let title = first_prompt(&path).unwrap_or_default();
-            (id, ms, title)
+        .filter_map(|(id, ms, path)| {
+            let head = session_head(&path);
+            // A session without a recorded folder is not shown: it cannot be told apart.
+            head.cwd
+                .is_some_and(|c| same_folder(&c, cwd))
+                .then(|| (id, ms, head.title.unwrap_or_default()))
         })
+        .take(max)
         .collect()
 }
 
-/// The session's title: its `summary` line, else the first prompt (first 80 chars).
-fn first_prompt(path: &Path) -> Option<String> {
+struct SessionHead {
+    /// The folder the session ran in (the first line that names one).
+    cwd: Option<String>,
+    /// Its `summary` line, else the first prompt (first 80 chars).
+    title: Option<String>,
+}
+
+fn session_head(path: &Path) -> SessionHead {
     use std::io::BufRead as _;
-    let file = File::open(path).ok()?;
+    let mut head = SessionHead {
+        cwd: None,
+        title: None,
+    };
+    let Ok(file) = File::open(path) else {
+        return head;
+    };
+    let mut prompt = None;
     for line in std::io::BufReader::new(file)
         .lines()
         .take(200)
@@ -552,22 +584,30 @@ fn first_prompt(path: &Path) -> Option<String> {
         let Ok(Value::Object(o)) = serde_json::from_str::<Value>(&line) else {
             continue;
         };
+        if head.cwd.is_none() {
+            head.cwd = o.get("cwd").and_then(Value::as_str).map(str::to_owned);
+        }
         if o.get("type").and_then(Value::as_str) == Some("summary")
             && let Some(s) = o.get("summary").and_then(Value::as_str)
         {
-            return Some(clip(s.trim(), 80).0);
+            head.title = Some(clip(s.trim(), 80).0);
         }
-        if o.get("type").and_then(Value::as_str) == Some("user")
+        if prompt.is_none()
+            && o.get("type").and_then(Value::as_str) == Some("user")
             && o.get("isMeta") != Some(&Value::Bool(true))
         {
             let text = command_text(&user_text(content_of(&o)));
             let text = text.trim();
             if !text.is_empty() && !text.starts_with('<') {
-                return Some(clip(text, 80).0);
+                prompt = Some(clip(text, 80).0);
             }
         }
+        if head.cwd.is_some() && head.title.is_some() {
+            break;
+        }
     }
-    None
+    head.title = head.title.or(prompt);
+    head
 }
 
 /// Lines of `file` ending before `end`, newest first, with their start offsets; stops after
@@ -2392,5 +2432,29 @@ mod tests {
             "hi"
         );
         assert!(transcript_path("/p", "../x").is_none());
+    }
+
+    #[test]
+    fn sessions_belong_to_the_folder_they_ran_in() {
+        assert_eq!(same_folder("F:\\Work\\app", "f:/work/app/"), cfg!(windows));
+        assert!(same_folder("/w/app", "/w/app/"));
+        assert!(!same_folder("F:\\Work\\my-app", "F:\\Work\\my app"));
+
+        let dir = std::env::temp_dir().join(format!("maomi-head-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("s.jsonl");
+        let lines = [
+            r#"{"type":"user","isMeta":true,"cwd":"F:\\Work\\my app","message":{"content":"<x>"}}"#,
+            r#"{"type":"user","cwd":"F:\\Work\\other","message":{"content":"fix the bug"}}"#,
+        ];
+        std::fs::write(&path, lines.join("\n")).unwrap();
+        let head = session_head(&path);
+        assert_eq!(
+            head.cwd.as_deref(),
+            Some("F:\\Work\\my app"),
+            "the first folder named"
+        );
+        assert_eq!(head.title.as_deref(), Some("fix the bug"));
+        _ = std::fs::remove_dir_all(&dir);
     }
 }

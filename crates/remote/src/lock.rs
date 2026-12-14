@@ -106,13 +106,29 @@ impl Locks {
                 .is_none_or(|t| now.duration_since(*t) >= IDLE_LIMIT)
     }
 
-    /// A use of an unlocked device, or an unlock (which also clears its wrong PINs).
+    /// A use of an unlocked device: its idle time starts again. Wrong tries stay counted.
+    pub fn touch(&mut self, device: &str, now: Instant) {
+        self.active.insert(device.to_owned(), now);
+    }
+
+    /// A right PIN or passkey (or a new pairing): unlocked, and its wrong tries are cleared.
     pub fn unlock(&mut self, device: &str, now: Instant) {
         self.active.insert(device.to_owned(), now);
         self.wrong.remove(device);
     }
 
-    /// Counts a wrong PIN; returns the tries left (0: revoke the device).
+    /// Takes one try before a PIN is checked, so checks running at once cannot go past the limit. Returns the
+    /// tries left should this one be wrong (0: revoke the device), or None when none is left.
+    pub fn begin_try(&mut self, device: &str) -> Option<u32> {
+        let n = self.wrong.entry(device.to_owned()).or_insert(0);
+        if *n >= WRONG_LIMIT {
+            return None;
+        }
+        *n += 1;
+        Some(WRONG_LIMIT - *n)
+    }
+
+    /// Counts a wrong passkey answer (checked under the state lock, so one at a time); returns the tries left.
     pub fn wrong_pin(&mut self, device: &str) -> u32 {
         let n = self.wrong.entry(device.to_owned()).or_insert(0);
         *n += 1;
@@ -211,6 +227,19 @@ mod tests {
             locks.take_challenge("d", Purpose::Unlock, t0 + CHALLENGE_LIFE),
             None
         );
+    }
+
+    #[test]
+    fn tries_are_taken_before_the_check_and_kept_by_plain_use() {
+        let t0 = Instant::now();
+        let mut locks = Locks::default();
+        for left in (0..WRONG_LIMIT).rev() {
+            assert_eq!(locks.begin_try("d"), Some(left));
+            locks.touch("d", t0);
+        }
+        assert_eq!(locks.begin_try("d"), None, "use does not give tries back");
+        locks.unlock("d", t0);
+        assert_eq!(locks.begin_try("d"), Some(WRONG_LIMIT - 1));
     }
 
     #[test]
