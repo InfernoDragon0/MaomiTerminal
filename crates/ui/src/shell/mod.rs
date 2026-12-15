@@ -4,6 +4,7 @@ mod agent;
 mod board;
 mod card_drawer;
 mod chat;
+mod chat_sessions;
 mod drawer;
 mod hosts;
 mod mockups;

@@ -57,6 +57,14 @@ const ICONS: &[(&str, &[u8])] = &[
         include_bytes!("../assets/icons/square-kanban.svg"),
     ),
     (
+        "icons/clipboard-paste.svg",
+        include_bytes!("../assets/icons/clipboard-paste.svg"),
+    ),
+    (
+        "icons/messages-square.svg",
+        include_bytes!("../assets/icons/messages-square.svg"),
+    ),
+    (
         "icons/message-square.svg",
         include_bytes!("../assets/icons/message-square.svg"),
     ),

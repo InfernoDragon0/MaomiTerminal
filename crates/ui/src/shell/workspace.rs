@@ -23,6 +23,7 @@ use maomi_term::{PtySession, SessionOptions, Shell, available_shells, default_sh
 use super::agent::{self, AgentState};
 use super::board::{BoardPage, BoardPageEvent};
 use super::card_drawer::{CardDrawer, CloseDrawer};
+use super::chat_sessions::{ClaudeSessionsEvent, ClaudeSessionsPanel};
 use super::drawer::{self, DragPreview};
 use super::hosts::{self, HostsEvent, HostsPanel};
 use super::mockups::{MockupsEvent, MockupsPage};
@@ -58,6 +59,8 @@ enum Dock {
     Sessions,
     Hosts,
     Snippets,
+    /// Claude Code sessions of the focused pane's folder, to resume.
+    ClaudeSessions,
     Workbench,
     /// The focused pane's file tree.
     Files,
@@ -74,6 +77,8 @@ pub struct Workspace {
     snippets_panel: Option<Entity<SnippetsPanel>>,
     /// Created the first time the Hosts dock opens.
     hosts_panel: Option<Entity<HostsPanel>>,
+    /// Created the first time the Claude sessions dock opens.
+    claude_sessions_panel: Option<Entity<ClaudeSessionsPanel>>,
     /// Created the first time the Workbench dock opens.
     workbench_panel: Option<Entity<WorkbenchPanel>>,
     /// Created the first time the Repo dock opens.
@@ -121,6 +126,7 @@ impl Workspace {
             dock: Dock::Sessions,
             snippets_panel: None,
             hosts_panel: None,
+            claude_sessions_panel: None,
             workbench_panel: None,
             repo_dock: None,
             show_board: false,
@@ -506,6 +512,11 @@ impl Workspace {
         let Some(pane) = pane else {
             return;
         };
+        self.push_tab(pane, window, cx);
+    }
+
+    /// Adds a tab holding `pane` and focuses it.
+    fn push_tab(&mut self, pane: Entity<Pane>, window: &mut Window, cx: &mut Context<Self>) {
         self.next_id += 1;
         self.tabs.push(Tab {
             id: self.next_id,
@@ -678,6 +689,23 @@ impl Workspace {
             });
             self._observers.push(events);
             self.hosts_panel = Some(panel);
+        }
+        if dock == Dock::ClaudeSessions {
+            let panel = match &self.claude_sessions_panel {
+                Some(panel) => panel.clone(),
+                None => {
+                    let panel = cx.new(|_| ClaudeSessionsPanel::new());
+                    let events = cx.subscribe_in(&panel, window, |ws, _, event, window, cx| {
+                        ws.on_claude_sessions_event(event, window, cx)
+                    });
+                    self._observers.push(events);
+                    self.claude_sessions_panel = Some(panel.clone());
+                    panel
+                }
+            };
+            // Sessions started since the last look show up when the dock opens.
+            panel.update(cx, |panel, cx| panel.reload(cx));
+            self.follow_focused_cwd(window, cx);
         }
         if dock == Dock::Workbench && self.workbench_panel.is_none() {
             let start_dir = self.focused_cwd(cx);
@@ -916,6 +944,13 @@ impl Workspace {
     /// Points the Workbench dock at the focused terminal's project, when that project has a board.
     fn follow_focused_cwd(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.sync_repo(cx);
+        if let Some(panel) = self.claude_sessions_panel.clone() {
+            let cwd = self.focused_cwd(cx);
+            let can_paste = self
+                .focused_pane()
+                .is_some_and(|pane| pane.read(cx).terminal().is_some());
+            panel.update(cx, |panel, cx| panel.follow(cwd, can_paste, cx));
+        }
         let (Some(panel), Some(dir)) = (self.workbench_panel.clone(), self.focused_cwd(cx)) else {
             return;
         };
@@ -1034,6 +1069,32 @@ impl Workspace {
         };
         if let Some(pane) = self.spawn_ssh_pane(id, window, cx) {
             self.place_pane(pane, in_split, window, cx);
+        }
+    }
+
+    fn on_claude_sessions_event(
+        &mut self,
+        event: &ClaudeSessionsEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            ClaudeSessionsEvent::Open { cwd, id } => {
+                let pane = self.spawn_chat_pane(Some(cwd.clone()), Some(id.clone()), window, cx);
+                self.push_tab(pane, window, cx);
+            }
+            ClaudeSessionsEvent::Paste(command) => {
+                if let Some(pane) = self.focused_pane()
+                    && let Some(terminal) = pane.read(cx).terminal()
+                {
+                    terminal.read(cx).insert_text(command);
+                    self.focus_pane(&pane, window, cx);
+                }
+            }
+            ClaudeSessionsEvent::Collapse => {
+                self.dock_open = false;
+                cx.notify();
+            }
         }
     }
 
@@ -1789,6 +1850,18 @@ impl Workspace {
             )
             .child(
                 rail_button(
+                    "rail-claude-sessions",
+                    Icon::new(gpui_kit::assets::IconName::MessagesSquare),
+                    "Claude sessions",
+                    !self.show_settings && self.dock == Dock::ClaudeSessions,
+                    true,
+                )
+                .on_click(
+                    cx.listener(|ws, _, window, cx| ws.show_dock(Dock::ClaudeSessions, window, cx)),
+                ),
+            )
+            .child(
+                rail_button(
                     "rail-workbench",
                     Icon::new(gpui_kit::assets::IconName::SquareKanban),
                     "Workbench boards",
@@ -2445,6 +2518,11 @@ impl Render for Workspace {
                                     }
                                     Dock::Hosts if self.hosts_panel.is_some() => {
                                         d.children(self.hosts_panel.clone())
+                                    }
+                                    Dock::ClaudeSessions
+                                        if self.claude_sessions_panel.is_some() =>
+                                    {
+                                        d.children(self.claude_sessions_panel.clone())
                                     }
                                     Dock::Workbench if self.workbench_panel.is_some() => {
                                         d.children(self.workbench_panel.clone())

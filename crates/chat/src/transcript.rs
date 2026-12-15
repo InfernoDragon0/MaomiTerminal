@@ -518,10 +518,31 @@ fn same_folder(a: &str, b: &str) -> bool {
     norm(a) == norm(b)
 }
 
-/// Recent sessions that ran in `cwd`, newest first: (session id, modified ms, first prompt). Claude Code maps
-/// every non-alphanumeric character to `-` (and cuts long names), so one project folder can hold sessions of
-/// several folders: each session's own `cwd` decides.
+/// Recent sessions that ran in `cwd`, newest first: (session id, modified ms, title). See [`session_infos`].
 pub fn recent_sessions(cwd: &str, max: usize) -> Vec<(String, u64, String)> {
+    session_infos(cwd, max)
+        .into_iter()
+        .map(|s| (s.id, s.modified_ms, s.title))
+        .collect()
+}
+
+/// One entry of [`session_infos`].
+#[derive(Debug, Clone)]
+pub struct SessionInfo {
+    pub id: String,
+    pub modified_ms: u64,
+    /// Its `/rename` or Claude-given title, else its first prompt; empty when it has neither.
+    pub title: String,
+    /// Tokens in context after the last reply (input + cache read + cache write).
+    pub context_tokens: Option<u64>,
+    /// Prompts sent so far.
+    pub turns: Option<u64>,
+}
+
+/// Recent sessions that ran in `cwd`, newest first. Claude Code maps every non-alphanumeric character
+/// to `-` (and cuts long names), so one project folder can hold sessions of several folders: each
+/// session's own `cwd` decides.
+pub fn session_infos(cwd: &str, max: usize) -> Vec<SessionInfo> {
     let Some(dir) = project_dir(cwd) else {
         return Vec::new();
     };
@@ -551,12 +572,105 @@ pub fn recent_sessions(cwd: &str, max: usize) -> Vec<(String, u64, String)> {
         .filter_map(|(id, ms, path)| {
             let head = session_head(&path);
             // A session without a recorded folder is not shown: it cannot be told apart.
-            head.cwd
-                .is_some_and(|c| same_folder(&c, cwd))
-                .then(|| (id, ms, head.title.unwrap_or_default()))
+            if !head.cwd.is_some_and(|c| same_folder(&c, cwd)) {
+                return None;
+            }
+            let tail = session_tail(&path);
+            Some(SessionInfo {
+                id,
+                modified_ms: ms,
+                title: tail.title().or(head.title).unwrap_or_default(),
+                context_tokens: tail.context_tokens,
+                turns: tail.turns,
+            })
         })
         .take(max)
         .collect()
+}
+
+/// Bytes read from a session's end. Claude Code appends a fresh `ai-title` line every few
+/// turns, so the newest one sits near the end even in large transcripts, like the last reply.
+const TAIL_SCAN: u64 = 256 * 1024;
+
+/// What a session's end says about it; each field is the newest one found.
+#[derive(Default)]
+struct SessionTail {
+    /// From `/rename` (`custom-title`).
+    custom_title: Option<String>,
+    /// The title Claude gave it (`ai-title`).
+    ai_title: Option<String>,
+    context_tokens: Option<u64>,
+    turns: Option<u64>,
+}
+
+impl SessionTail {
+    fn title(&self) -> Option<String> {
+        self.custom_title.clone().or_else(|| self.ai_title.clone())
+    }
+
+    fn complete(&self) -> bool {
+        self.custom_title.is_some() && self.context_tokens.is_some() && self.turns.is_some()
+    }
+}
+
+/// Reads the last [`TAIL_SCAN`] bytes of a session, newest line first.
+fn session_tail(path: &Path) -> SessionTail {
+    let mut tail = SessionTail::default();
+    let Ok(mut file) = File::open(path) else {
+        return tail;
+    };
+    let Ok(end) = file.metadata().map(|m| m.len()) else {
+        return tail;
+    };
+    for (_, line) in lines_backwards(&mut file, end, TAIL_SCAN) {
+        // Cheap filters first: a line is parsed only when it can fill a missing field.
+        let want_custom = tail.custom_title.is_none() && line.contains("\"custom-title\"");
+        let want_ai = tail.ai_title.is_none() && line.contains("\"ai-title\"");
+        let want_usage = tail.context_tokens.is_none() && line.contains("\"usage\"");
+        let want_turn = tail.turns.is_none() && line.contains("\"turnPosition\"");
+        if !(want_custom || want_ai || want_usage || want_turn) {
+            continue;
+        }
+        let Ok(Value::Object(o)) = serde_json::from_str::<Value>(&line) else {
+            continue;
+        };
+        let text = |key: &str| {
+            o.get(key)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+                .map(|t| clip(t, 80).0)
+        };
+        let kind = o.get("type").and_then(Value::as_str);
+        match kind {
+            Some("custom-title") if want_custom => tail.custom_title = text("customTitle"),
+            Some("ai-title") if want_ai => tail.ai_title = text("aiTitle"),
+            _ => {}
+        }
+        // A subagent's reply does not show the main chat's context.
+        let sidechain = o.get("isSidechain") == Some(&Value::Bool(true));
+        if want_usage && kind == Some("assistant") && !sidechain {
+            let usage = o.get("message").and_then(|m| m.get("usage"));
+            let count = |key: &str| usage.and_then(|u| u.get(key)).and_then(Value::as_u64);
+            if let Some(input) = count("input_tokens") {
+                tail.context_tokens = Some(
+                    input
+                        + count("cache_read_input_tokens").unwrap_or(0)
+                        + count("cache_creation_input_tokens").unwrap_or(0),
+                );
+            }
+        }
+        if want_turn && !sidechain {
+            tail.turns = o
+                .get("turnPosition")
+                .and_then(|t| t.get("turnIndex"))
+                .and_then(Value::as_u64);
+        }
+        if tail.complete() {
+            break;
+        }
+    }
+    tail
 }
 
 struct SessionHead {
@@ -2455,6 +2569,41 @@ mod tests {
             "the first folder named"
         );
         assert_eq!(head.title.as_deref(), Some("fix the bug"));
+        assert_eq!(session_tail(&path).title(), None, "no title lines yet");
+
+        let titled = [
+            lines[1],
+            r#"{"type":"ai-title","aiTitle":"Old name","sessionId":"s"}"#,
+            r#"{"type":"user","turnPosition":{"promptIndex":0,"turnIndex":3},"message":{"content":"go"}}"#,
+            r#"{"type":"assistant","message":{"usage":{"input_tokens":2,"cache_read_input_tokens":1000,"cache_creation_input_tokens":50}}}"#,
+            r#"{"type":"assistant","isSidechain":true,"message":{"usage":{"input_tokens":9}}}"#,
+            r#"{"type":"ai-title","aiTitle":"Fix the login bug","sessionId":"s"}"#,
+        ];
+        std::fs::write(&path, titled.join("\n")).unwrap();
+        let tail = session_tail(&path);
+        assert_eq!(
+            tail.title().as_deref(),
+            Some("Fix the login bug"),
+            "the newest ai-title"
+        );
+        assert_eq!(
+            tail.context_tokens,
+            Some(1052),
+            "the main chat's last reply"
+        );
+        assert_eq!(tail.turns, Some(3));
+
+        let renamed = [
+            titled[0],
+            r#"{"type":"custom-title","customTitle":"my rename","sessionId":"s"}"#,
+            titled[5],
+        ];
+        std::fs::write(&path, renamed.join("\n")).unwrap();
+        assert_eq!(
+            session_tail(&path).title().as_deref(),
+            Some("my rename"),
+            "a /rename beats Claude's title"
+        );
         _ = std::fs::remove_dir_all(&dir);
     }
 }
