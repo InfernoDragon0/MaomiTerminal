@@ -1031,7 +1031,10 @@ impl ChatPanel {
                 let mut list = self
                     .popup_box("pop-plans", p, cx)
                     .child(sect_title("Where we left off", p));
-                for (id, title, progress) in board::open_plans(self.board.as_deref()) {
+                for board::OpenPlan {
+                    id, title, percent, ..
+                } in board::open_plans(self.board.as_deref())
+                {
                     let prompt = format!(
                         "Continue plan \"{title}\" ({id}) on the Maomi board: open_plan {{plan: \"{id}\"}}, then frontier {{plan}} with your own agent limits, then claim {{start: true}} the card it ranks first."
                     );
@@ -1049,7 +1052,7 @@ impl ChatPanel {
                                 div()
                                     .text_size(px(11.5))
                                     .text_color(p.muted.to_hsla())
-                                    .child(format!("{}%", progress.round())),
+                                    .child(format!("{percent}%")),
                             )
                             .on_click(cx.listener(move |c, _, _, cx| {
                                 c.compose.popup = None;

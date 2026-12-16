@@ -217,6 +217,10 @@ const width = (v: number | null) => `${Math.max(0, Math.min(100, v ?? 0))}%`;
     transition: none;
   }
 }
+/* Hidden while the keyboard is up (`mw-kb`, see remote/viewport.ts) so the transcript keeps some room. */
+html.mw-kb .usage {
+  display: none;
+}
 /* Phones: a 44 px tap row. */
 @media (max-width: 700px), (pointer: coarse) {
   .u-line {

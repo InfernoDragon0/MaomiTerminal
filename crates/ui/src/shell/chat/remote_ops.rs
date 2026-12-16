@@ -74,9 +74,19 @@ impl ChatPanel {
         self.switch_session(resume, cx);
     }
 
-    /// The folder's open board plans: (id, title, progress), newest first.
-    pub(crate) fn remote_plans(&self) -> Vec<(String, String, f64)> {
+    /// The folder's open board plans, newest first.
+    pub(crate) fn remote_plans(&self) -> Vec<maomi_chat::board::OpenPlan> {
         maomi_chat::board::open_plans(self.board.as_deref())
+    }
+
+    /// The next page of card titles of one column; `None` when the plan is not an open one.
+    pub(crate) fn remote_plan_cards(
+        &self,
+        plan_id: &str,
+        column: &str,
+        offset: usize,
+    ) -> Option<Vec<String>> {
+        maomi_chat::board::plan_cards(self.board.as_deref(), plan_id, column, offset)
     }
 
     /// Model, effort and mode picks for this chat only: unlike the desktop's pickers they are not

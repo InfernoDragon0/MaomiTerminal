@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use serde_json::{Value, json};
 use tokio::sync::Notify;
 
+use crate::traffic::Traffic;
 use crate::types::{Panel, Theme};
 
 /// Turn events kept per pane before the buffer is dropped and marked overflowed.
@@ -34,6 +35,8 @@ pub const CLOSE_GOING_AWAY: u16 = 1001;
 pub struct Outbox {
     inner: Mutex<OutboxInner>,
     pub notify: Notify,
+    /// Where queued bytes are counted.
+    pub traffic: Arc<Traffic>,
 }
 
 #[derive(Debug, Default)]
@@ -48,12 +51,13 @@ impl Outbox {
         self.inner.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Queues one text frame; closes the socket instead when the queue is full.
-    pub fn push(&self, frame: Arc<str>) {
+    /// Queues one text frame, counted under `label`; closes the socket instead when the queue is full.
+    pub fn push(&self, label: &str, frame: Arc<str>) {
         let mut inner = self.lock();
         if inner.close.is_some() {
             return;
         }
+        self.traffic.sent(label, frame.len());
         if inner.frames.len() >= OUTBOX_MAX_FRAMES || inner.bytes + frame.len() > OUTBOX_MAX_BYTES {
             tracing::info!("remote: closing a socket that does not keep up");
             inner.frames.clear();
@@ -67,8 +71,8 @@ impl Outbox {
         self.notify.notify_one();
     }
 
-    pub fn push_value(&self, v: &Value) {
-        self.push(Arc::from(v.to_string()));
+    pub fn push_value(&self, label: &str, v: &Value) {
+        self.push(label, Arc::from(v.to_string()));
     }
 
     /// Asks the socket to close with `code`; queued frames are dropped.
@@ -239,13 +243,25 @@ pub struct Hub {
     pub sockets: HashMap<u64, SocketEntry>,
     next_socket: u64,
     pub theme: Theme,
+    /// Shared with every socket's outbox.
+    pub traffic: Arc<Traffic>,
 }
 
 impl Hub {
+    pub fn new(traffic: Arc<Traffic>) -> Self {
+        Self {
+            traffic,
+            ..Self::default()
+        }
+    }
+
     pub fn add_socket(&mut self, device_id: &str) -> (u64, Arc<Outbox>, Arc<AtomicUsize>) {
         self.next_socket += 1;
         let id = self.next_socket;
-        let outbox = Arc::new(Outbox::default());
+        let outbox = Arc::new(Outbox {
+            traffic: self.traffic.clone(),
+            ..Outbox::default()
+        });
         self.sockets.insert(
             id,
             SocketEntry {
@@ -300,13 +316,16 @@ impl Hub {
             return;
         };
         s.ready = true;
-        s.outbox.push_value(&json!({
-            "type": "init",
-            "protocolVersion": 1,
-            "host": {"kind": "remote", "version": version, "capabilities": []},
-            "theme": theme,
-            "remote": {"device": device, "panels": panels},
-        }));
+        s.outbox.push_value(
+            "connect (init)",
+            &json!({
+                "type": "init",
+                "protocolVersion": 1,
+                "host": {"kind": "remote", "version": version, "capabilities": []},
+                "theme": theme,
+                "remote": {"device": device, "panels": panels},
+            }),
+        );
     }
 
     /// Replaces the pane list. Pushes `remotePanels` when it changed; drops buffers and subscriptions of panes
@@ -324,7 +343,7 @@ impl Hub {
         let frame: Arc<str> =
             Arc::from(json!({"type": "remotePanels", "panels": self.panels_value()}).to_string());
         for s in self.sockets.values().filter(|s| s.ready) {
-            s.outbox.push(frame.clone());
+            s.outbox.push("pane list", frame.clone());
         }
         true
     }
@@ -336,7 +355,7 @@ impl Hub {
         self.theme = theme;
         let frame: Arc<str> = Arc::from(json!({"type": "theme", "theme": &self.theme}).to_string());
         for s in self.sockets.values().filter(|s| s.ready) {
-            s.outbox.push(frame.clone());
+            s.outbox.push("theme", frame.clone());
         }
     }
 
@@ -358,6 +377,10 @@ impl Hub {
             json!({"type": "chatEvent", "chatId": chat_id, "seq": seq, "event": &event})
                 .to_string(),
         );
+        let label = format!(
+            "chat event: {}",
+            event.get("kind").and_then(Value::as_str).unwrap_or("?")
+        );
         let pane = self.panes.entry(panel_id.to_owned()).or_default();
         pane.buffer(
             &event,
@@ -368,7 +391,7 @@ impl Hub {
         );
         for id in &pane.subscribers {
             if let Some(s) = self.sockets.get(id) {
-                s.outbox.push(text.clone());
+                s.outbox.push(&label, text.clone());
             }
         }
     }
@@ -384,7 +407,7 @@ impl Hub {
         let frame = resync_frame(&panel.chat_id);
         for id in &pane.subscribers {
             if let Some(s) = self.sockets.get(id) {
-                s.outbox.push(frame.clone());
+                s.outbox.push("resync", frame.clone());
             }
         }
     }
@@ -405,11 +428,11 @@ impl Hub {
         };
         let outbox = s.outbox.clone();
         let pane = self.panes.entry(panel_id.to_owned()).or_default();
-        outbox.push_value(&json!({
+        outbox.push_value("chat open (replay)", &json!({
             "type": "actionResult", "requestId": request_id, "ok": true, "result": {"chatId": chat_id},
         }));
         for frame in pane.replay(&chat_id) {
-            outbox.push(frame);
+            outbox.push("chat open (replay)", frame);
         }
         pane.subscribers.insert(socket);
     }
@@ -610,10 +633,10 @@ mod tests {
     fn slow_socket_is_closed() {
         let outbox = Outbox::default();
         for _ in 0..OUTBOX_MAX_FRAMES {
-            outbox.push(Arc::from("x"));
+            outbox.push("t", Arc::from("x"));
         }
         assert_eq!(outbox.closed(), None);
-        outbox.push(Arc::from("x"));
+        outbox.push("t", Arc::from("x"));
         assert_eq!(outbox.closed(), Some(CLOSE_TOO_SLOW));
         assert!(outbox.take().0.is_empty());
     }

@@ -26,6 +26,8 @@ export interface HostActions {
   chatSwitch(chatId: string, sessionId?: string): Promise<void>;
   /** The folder's open board plans ("Where we left off"). */
   chatPlans(chatId: string): Promise<OpenPlan[]>;
+  /** Up to 50 more card titles of one plan column, from `offset`. */
+  chatPlanCards(chatId: string, planId: string, column: string, offset: number): Promise<string[]>;
   /** Subscribes this socket to a panel; returns the pane's stable chat id. */
   chatStart(request: { panel: string }): Promise<{ chatId: string }>;
   chatClose(chatId: string): Promise<void>;

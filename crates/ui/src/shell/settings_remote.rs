@@ -22,6 +22,10 @@ use crate::{Palette, TERMINAL_FAMILY, Theme};
 const QR_SIDE: f32 = 180.;
 /// Empty modules around the code, as the QR standard asks.
 const QUIET_ZONE: usize = 4;
+/// How often the data counts redraw.
+const TRAFFIC_REFRESH: Duration = Duration::from_secs(3);
+/// Kinds of data listed, biggest first.
+const TRAFFIC_ROWS: usize = 10;
 
 pub struct RemoteSection {
     port: Entity<InputState>,
@@ -31,6 +35,8 @@ pub struct RemoteSection {
     address: usize,
     /// Redraws once a second while a pairing code is live.
     _tick: Option<Task<()>>,
+    /// Redraws the data counts every few seconds while the page is open.
+    _traffic_tick: Task<()>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -73,6 +79,21 @@ impl RemoteSection {
             pin_error: None,
             address: 0,
             _tick: None,
+            _traffic_tick: cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor().timer(TRAFFIC_REFRESH).await;
+                    if this
+                        .update(cx, |_, cx| {
+                            if remote::traffic(cx).is_some() {
+                                cx.notify();
+                            }
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            }),
             _subscriptions: subscriptions,
         };
         if live_code(cx).is_some() {
@@ -353,6 +374,9 @@ impl Render for RemoteSection {
             }
 
             rows.extend(self.device_rows(p, cx));
+            if let Some(report) = remote::traffic(cx) {
+                rows.push(traffic_block(&report, p));
+            }
         }
         section("Remote", p, rows)
     }
@@ -449,6 +473,97 @@ impl RemoteSection {
 }
 
 const LAN_WARNING: &str = "The local network uses plain http: anyone on that network can read the traffic, including the pairing code. Use it on a network you trust.";
+
+/// Data sent to phones: the total, its rate, and the biggest kinds.
+fn traffic_block(report: &remote::TrafficReport, p: &Palette) -> AnyElement {
+    let secs = report.since.elapsed().as_secs().max(1);
+    let sent = report.sent_bytes();
+    let per_hour = sent.saturating_mul(3600) / secs;
+    let summary = format!(
+        "{} sent in {} (about {} an hour). {} received.",
+        bytes_text(sent),
+        span_text(secs),
+        bytes_text(per_hour),
+        bytes_text(report.received_bytes),
+    );
+    let mut list = div().flex().flex_col().gap(px(2.)).mt(px(6.));
+    for r in report.sent.iter().take(TRAFFIC_ROWS) {
+        list = list.child(
+            div()
+                .flex()
+                .justify_between()
+                .gap(px(12.))
+                .text_size(px(12.))
+                .child(div().text_color(p.muted.to_hsla()).child(r.label.clone()))
+                .child(
+                    div()
+                        .font_family(TERMINAL_FAMILY)
+                        .text_color(p.fg.to_hsla())
+                        .child(format!("{} · {}×", bytes_text(r.bytes), r.count)),
+                ),
+        );
+    }
+    block(
+        p,
+        div()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(12.))
+                    .child(
+                        div()
+                            .text_color(p.fg_emph.to_hsla())
+                            .child("Data sent to phones"),
+                    )
+                    .child(
+                        Button::new("remote-traffic-reset")
+                            .small()
+                            .label("Reset")
+                            .on_click(|_, _, cx| remote::reset_traffic(cx)),
+                    ),
+            )
+            .child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(p.muted.to_hsla())
+                    .child(summary),
+            )
+            .child(list)
+            .into_any_element(),
+    )
+}
+
+/// `45 s`, `12 min`, `3 h 5 min`.
+fn span_text(secs: u64) -> String {
+    match secs {
+        0..60 => format!("{secs} s"),
+        60..3600 => format!("{} min", secs / 60),
+        _ => format!("{} h {} min", secs / 3600, secs % 3600 / 60),
+    }
+}
+
+/// `512 B`, `3.4 KB`, `12.0 MB`, `1.25 GB` (powers of 1024).
+fn bytes_text(n: u64) -> String {
+    const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
+    if n < 1024 {
+        return format!("{n} B");
+    }
+    let mut v = n as f64 / 1024.;
+    let mut unit = 0;
+    while v >= 1024. && unit + 1 < UNITS.len() {
+        v /= 1024.;
+        unit += 1;
+    }
+    if unit >= 2 && v < 10. {
+        format!("{v:.2} {}", UNITS[unit])
+    } else {
+        format!("{v:.1} {}", UNITS[unit])
+    }
+}
 
 /// One bordered block in the section, like [`row`] without the label.
 fn block(p: &Palette, child: AnyElement) -> AnyElement {
@@ -752,6 +867,15 @@ mod tests {
         assert_eq!(ago_text(3 * 60 + 20), "3 min ago");
         assert_eq!(ago_text(2 * 3600), "2 h ago");
         assert_eq!(ago_text(4 * 86_400), "4 d ago");
+    }
+
+    #[test]
+    fn byte_sizes() {
+        assert_eq!(bytes_text(512), "512 B");
+        assert_eq!(bytes_text(3 * 1024 + 400), "3.4 KB");
+        assert_eq!(bytes_text(5 * 1024 * 1024), "5.0 MB");
+        assert_eq!(bytes_text(1280 * 1024 * 1024), "1.25 GB");
+        assert_eq!(bytes_text(300 * 1024 * 1024), "300.0 MB");
     }
 
     #[test]

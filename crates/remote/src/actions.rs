@@ -58,6 +58,7 @@ pub const ACTIONS: &[(&str, usize, usize)] = &[
     ("chatSessions", 1, 1),
     ("chatSwitch", 1, 2),
     ("chatPlans", 1, 1),
+    ("chatPlanCards", 4, 4),
 ];
 
 /// What the server does with a checked call.
@@ -151,6 +152,14 @@ pub fn check(name: &str, args: &Value, panels: &[Panel]) -> R<Checked> {
         "chatInterrupt" | "chatModels" | "chatCommands" | "chatUsage" | "chatMcpStatus"
         | "remoteClosePanel" | "chatSessions" | "chatPlans" => {
             let panel = chat(&a[0], panels)?;
+            app(Some(panel), a)
+        }
+        // The app checks that the plan is one `chatPlans` lists.
+        "chatPlanCards" => {
+            let panel = chat(&a[0], panels)?;
+            plan_id(&a[1])?;
+            board_column(&a[2])?;
+            card_offset(&a[3])?;
             app(Some(panel), a)
         }
         "chatModelsCached" => app(None, a),
@@ -337,6 +346,41 @@ fn prompt_id(v: &Value) -> R<()> {
         Ok(())
     } else {
         bad("promptId must be a prompt id")
+    }
+}
+
+/// `p-[a-z0-9]{12}`, a board plan id.
+fn plan_id(v: &Value) -> R<()> {
+    match v.as_str().and_then(|s| s.strip_prefix("p-")) {
+        Some(rest)
+            if rest.len() == 12
+                && rest
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()) =>
+        {
+            Ok(())
+        }
+        _ => bad("planId must be a plan id"),
+    }
+}
+
+/// Board columns `chatPlans` names.
+pub const BOARD_COLUMNS: [&str; 5] = ["backlog", "in-progress", "review", "blocked", "done"];
+
+fn board_column(v: &Value) -> R<()> {
+    match v.as_str() {
+        Some(s) if BOARD_COLUMNS.contains(&s) => Ok(()),
+        _ => bad("column must be a board column"),
+    }
+}
+
+/// Highest card offset `chatPlanCards` takes; far past any real board.
+pub const MAX_CARD_OFFSET: u64 = 100_000;
+
+fn card_offset(v: &Value) -> R<()> {
+    match v.as_u64() {
+        Some(n) if n <= MAX_CARD_OFFSET => Ok(()),
+        _ => bad("offset must be a card count"),
     }
 }
 
@@ -665,6 +709,33 @@ mod tests {
         ));
         assert_eq!(err("chatSwitch", json!([CHAT, "../x"])), "bad-request");
         assert_eq!(err("remoteClosePanel", json!([CHAT, 1])), "bad-request");
+    }
+
+    #[test]
+    fn plan_cards_check_every_argument() {
+        const PLAN: &str = "p-abcdef012345";
+        assert!(matches!(
+            ok("chatPlanCards", json!([CHAT, PLAN, "done", 50])),
+            Checked::App {
+                panel_id: Some(_),
+                ..
+            }
+        ));
+        for args in [
+            json!([CHAT, "p-short", "done", 0]),
+            json!([CHAT, "../p-abcdef012345", "done", 0]),
+            json!([CHAT, PLAN, "notes", 0]),
+            json!([CHAT, PLAN, "done", -1]),
+            json!([CHAT, PLAN, "done", 1.5]),
+            json!([CHAT, PLAN, "done", MAX_CARD_OFFSET + 1]),
+            json!([CHAT, PLAN, "done"]),
+        ] {
+            assert_eq!(err("chatPlanCards", args.clone()), "bad-request", "{args}");
+        }
+        assert_eq!(
+            err("chatPlanCards", json!(["c-ffffffffffff", PLAN, "done", 0])),
+            "unknown-chat"
+        );
     }
 
     #[test]

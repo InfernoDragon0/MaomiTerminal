@@ -52,6 +52,7 @@ impl Session {
                 msg = stream.next() => {
                     let Some(Ok(msg)) = msg else { break };
                     last_heard = Instant::now();
+                    self.outbox.traffic.received(msg.len());
                     match msg {
                         Message::Text(text) => self.frame(text.as_str()),
                         Message::Close(_) => break,
@@ -143,6 +144,7 @@ impl Session {
                 match (name, args) {
                     (Some(name), Some(args)) => self.action(request_id, name, args),
                     _ => self.answer(
+                        "action: ?",
                         request_id,
                         Err(ActionError::bad_request("action must be {name, args}")),
                     ),
@@ -152,8 +154,9 @@ impl Session {
         }
     }
 
-    fn answer(&self, request_id: &str, result: Result<Value, ActionError>) {
-        self.outbox.push_value(&result_frame(request_id, result));
+    fn answer(&self, label: &str, request_id: &str, result: Result<Value, ActionError>) {
+        self.outbox
+            .push_value(label, &result_frame(request_id, result));
     }
 
     fn action(&self, request_id: &str, name: &str, args: &Value) {
@@ -162,21 +165,22 @@ impl Session {
             return;
         }
         state.devices.touch(&self.device_id, unix_now());
+        let label = format!("action: {name}");
         let checked = match actions::check(name, args, &state.hub.panels) {
             Ok(c) => c,
-            Err(e) => return self.answer(request_id, Err(e)),
+            Err(e) => return self.answer(&label, request_id, Err(e)),
         };
         let (panel_id, args) = match checked {
             Checked::Panels => {
                 let panels = state.hub.panels_json();
-                return self.answer(request_id, Ok(panels));
+                return self.answer(&label, request_id, Ok(panels));
             }
             Checked::ChatStart { panel_id } => {
                 return state.hub.subscribe(self.socket_id, &panel_id, request_id);
             }
             Checked::ChatClose { panel_id } => {
                 state.hub.unsubscribe(self.socket_id, &panel_id);
-                return self.answer(request_id, Ok(Value::Null));
+                return self.answer(&label, request_id, Ok(Value::Null));
             }
             Checked::App { panel_id, args } => (panel_id, args),
         };
@@ -184,6 +188,7 @@ impl Session {
 
         if !try_acquire(&self.in_flight, MAX_IN_FLIGHT) {
             return self.answer(
+                &label,
                 request_id,
                 Err(ActionError::failed("too many calls at once")),
             );
@@ -198,7 +203,11 @@ impl Session {
         };
         if self.shared.notify(request).is_err() {
             self.in_flight.fetch_sub(1, Ordering::AcqRel);
-            return self.answer(request_id, Err(ActionError::failed("the app is busy")));
+            return self.answer(
+                &label,
+                request_id,
+                Err(ActionError::failed("the app is busy")),
+            );
         }
         let outbox = self.outbox.clone();
         let in_flight = self.in_flight.clone();
@@ -210,7 +219,7 @@ impl Session {
                 Err(_) => Err(ActionError::failed("the app did not answer in time")),
             };
             in_flight.fetch_sub(1, Ordering::AcqRel);
-            outbox.push_value(&result_frame(&request_id, result));
+            outbox.push_value(&label, &result_frame(&request_id, result));
         });
     }
 }

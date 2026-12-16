@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 
 use maomi_workbench::{Card, CardType, Column, MockupStatus, Plan, PlanStatus, PlanSummary};
 use regex::Regex;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 const MAX_PLANS: usize = 8;
@@ -972,21 +972,111 @@ pub fn session_reviews(board: Option<&ChatBoard>, session_id: Option<&str>) -> V
     out
 }
 
-/// Active plans under 100 %, most recently updated first: (id, title, progress 0–100).
-pub fn open_plans(board: Option<&ChatBoard>) -> Vec<(String, String, f64)> {
+/// An open plan for "Where we left off", with its cards by column like the Workbench tree.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct OpenPlan {
+    pub id: String,
+    pub title: String,
+    /// 0 to 100.
+    pub percent: u32,
+    /// Columns that hold cards, in board order; empty when the plan could not be read.
+    pub columns: Vec<OpenColumn>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct OpenColumn {
+    /// `backlog`, `in-progress`, `review`, `blocked` or `done`.
+    pub column: String,
+    pub label: String,
+    /// The first [`CARDS_PAGE`] card titles; [`plan_cards`] pages through the rest.
+    pub cards: Vec<String>,
+    /// Cards in the column.
+    pub total: usize,
+}
+
+/// Card titles one column sends at a time, so a large board stays a small reply.
+pub const CARDS_PAGE: usize = 50;
+
+/// `PlanSummary::progress` runs from 0.0 to 1.0.
+fn is_open(s: &PlanSummary) -> bool {
+    s.status == PlanStatus::Active && s.progress < 1.0
+}
+
+/// Active plans under 100 %, most recently updated first.
+pub fn open_plans(board: Option<&ChatBoard>) -> Vec<OpenPlan> {
     let Some(board) = board else {
         return Vec::new();
     };
-    let mut plans: Vec<&PlanSummary> = board
-        .summaries
-        .iter()
-        .filter(|p| p.status == PlanStatus::Active && p.progress < 100.0)
-        .collect();
+    let mut plans: Vec<&PlanSummary> = board.summaries.iter().filter(|s| is_open(s)).collect();
     plans.sort_by_key(|p| std::cmp::Reverse(p.updated_at));
     plans
         .into_iter()
-        .map(|p| (p.id.clone(), p.title.clone(), p.progress))
+        .map(|s| OpenPlan {
+            id: s.id.clone(),
+            title: s.title.clone(),
+            percent: (s.progress * 100.0).round() as u32,
+            columns: board
+                .plans
+                .iter()
+                .find(|p| p.id == s.id)
+                .map_or_else(Vec::new, plan_columns),
+        })
         .collect()
+}
+
+/// A column's cards as the Workbench tree shows them: unknown columns join the backlog.
+fn column_cards<'a>(plan: &'a Plan, column: &Column) -> Vec<&'a Card> {
+    plan.cards_in(column)
+        .into_iter()
+        .chain(
+            plan.cards
+                .iter()
+                .filter(|c| *column == Column::Backlog && matches!(c.column, Column::Other(_))),
+        )
+        .collect()
+}
+
+fn titles(cards: &[&Card], offset: usize) -> Vec<String> {
+    cards
+        .iter()
+        .skip(offset)
+        .take(CARDS_PAGE)
+        .map(|c| c.title.clone())
+        .collect()
+}
+
+fn plan_columns(plan: &Plan) -> Vec<OpenColumn> {
+    Column::ALL
+        .iter()
+        .filter_map(|column| {
+            let cards = column_cards(plan, column);
+            (!cards.is_empty()).then(|| OpenColumn {
+                column: column.as_str().to_owned(),
+                label: column_label(column).to_owned(),
+                cards: titles(&cards, 0),
+                total: cards.len(),
+            })
+        })
+        .collect()
+}
+
+/// The next [`CARDS_PAGE`] card titles of one column of an open plan, from `offset`. `None` when
+/// the plan is not one [`open_plans`] lists or `column` is not a board column.
+pub fn plan_cards(
+    board: Option<&ChatBoard>,
+    plan_id: &str,
+    column: &str,
+    offset: usize,
+) -> Option<Vec<String>> {
+    let board = board?;
+    board
+        .summaries
+        .iter()
+        .find(|s| s.id == plan_id)
+        .filter(|s| is_open(s))?;
+    let plan = board.plans.iter().find(|p| p.id == plan_id)?;
+    let column = Column::ALL.iter().find(|c| c.as_str() == column)?;
+    Some(titles(&column_cards(plan, column), offset))
 }
 
 #[cfg(test)]
@@ -1099,5 +1189,80 @@ mod tests {
         );
         let reviews = session_reviews(Some(&b), Some("sess-1"));
         assert_eq!(reviews[0].sub, "Card · in review · Claude tab");
+    }
+
+    #[test]
+    fn open_plans_give_percent_and_columns() {
+        let mut b = board();
+        let summary = |id: &str, progress: f64, updated_at: i64| PlanSummary {
+            id: id.into(),
+            title: id.into(),
+            status: PlanStatus::Active,
+            progress,
+            card_count: 0,
+            rev: 0,
+            updated_at,
+            path: PathBuf::new(),
+        };
+        b.summaries = vec![
+            summary("p-aaaaaaaaaaaa", 0.374, 1),
+            summary("p-done00000000", 1.0, 2),
+            summary("p-zzzzzzzzzzzz", 0.0, 3),
+        ];
+        let plans = open_plans(Some(&b));
+        let ids: Vec<&str> = plans.iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(ids, ["p-zzzzzzzzzzzz", "p-aaaaaaaaaaaa"]);
+        assert_eq!(plans[1].percent, 37);
+        assert!(plans[0].columns.is_empty());
+        let cols: Vec<(&str, &str, usize)> = plans[1]
+            .columns
+            .iter()
+            .map(|c| (c.column.as_str(), c.label.as_str(), c.cards.len()))
+            .collect();
+        assert_eq!(
+            cols,
+            [
+                ("in-progress", "in progress", 1),
+                ("review", "in review", 1)
+            ]
+        );
+    }
+
+    #[test]
+    fn plan_cards_page_through_a_long_column() {
+        let mut b = board();
+        let plan = &mut b.plans[0];
+        let card = plan.cards[0].clone();
+        for i in 0..120 {
+            let mut c = card.clone();
+            c.id = format!("m-x{i:011}");
+            c.title = format!("card {i}");
+            c.order = f64::from(i + 1);
+            plan.cards.push(c);
+        }
+        b.summaries = vec![PlanSummary {
+            id: "p-aaaaaaaaaaaa".into(),
+            title: "Claude tab".into(),
+            status: PlanStatus::Active,
+            progress: 0.1,
+            card_count: 0,
+            rev: 0,
+            updated_at: 0,
+            path: PathBuf::new(),
+        }];
+        let col = &open_plans(Some(&b))[0].columns[0];
+        assert_eq!((col.cards.len(), col.total), (CARDS_PAGE, 121));
+        let page = |offset| plan_cards(Some(&b), "p-aaaaaaaaaaaa", "in-progress", offset);
+        let in_progress = column_cards(&b.plans[0], &Column::InProgress);
+        assert_eq!(page(50).unwrap()[0], in_progress[50].title);
+        assert_eq!(page(100).unwrap().len(), 21);
+        assert_eq!(page(500), Some(vec![]));
+        assert_eq!(plan_cards(Some(&b), "p-aaaaaaaaaaaa", "nope", 0), None);
+        assert_eq!(plan_cards(Some(&b), "p-bbbbbbbbbbbb", "done", 0), None);
+        b.summaries[0].progress = 1.0;
+        assert_eq!(
+            plan_cards(Some(&b), "p-aaaaaaaaaaaa", "in-progress", 0),
+            None
+        );
     }
 }

@@ -381,13 +381,15 @@ const shownText = computed(
       @blur="closeSuggest"
     ></textarea>
     <div class="row">
-      <slot name="picker" />
-      <ChatModeMenu
-        :model-value="mode"
-        :disabled="modeLocked"
-        :auto-allowed="autoAllowed"
-        @update:model-value="emit('update:mode', $event)"
-      />
+      <span class="pickers">
+        <slot name="picker" />
+        <ChatModeMenu
+          :model-value="mode"
+          :disabled="modeLocked"
+          :auto-allowed="autoAllowed"
+          @update:model-value="emit('update:mode', $event)"
+        />
+      </span>
       <slot name="extras" />
       <button
         type="button"
@@ -512,6 +514,10 @@ const shownText = computed(
 .file {
   display: none;
 }
+/* Lays its children out in `.row` as if the wrapper were not there. */
+.pickers {
+  display: contents;
+}
 .sp {
   flex: 1;
 }
@@ -626,5 +632,16 @@ const shownText = computed(
   .sugg span {
     font-size: 12px;
   }
+}
+/* Keyboard up (`mw-kb`, see remote/viewport.ts): the model and mode pickers wait until it closes, the keyboard
+   covers the home indicator so its safe area is not padded, and the box grows to 30% of what is visible. */
+html.mw-kb .pickers {
+  display: none;
+}
+html.mw-kb .composer {
+  padding-bottom: 8px;
+}
+html.mw-kb .box {
+  max-height: calc(var(--app-h, 100dvh) * 0.3);
 }
 </style>

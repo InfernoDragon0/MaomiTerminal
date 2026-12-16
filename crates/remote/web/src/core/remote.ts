@@ -34,8 +34,22 @@ export interface PastSession {
 }
 
 /** One open plan of the folder's Maomi board (`chatPlans`). */
+/** A board column of an open plan, with its card titles in board order. */
+export interface OpenColumn {
+  /** `backlog`, `in-progress`, `review`, `blocked` or `done`. */
+  column: string;
+  label: string;
+  /** The first 50 card titles; `chatPlanCards` pages through the rest. */
+  cards: string[];
+  /** Cards in the column. */
+  total: number;
+}
+
 export interface OpenPlan {
   id: string;
   title: string;
-  progress: number;
+  /** 0 to 100. */
+  percent: number;
+  /** Columns that hold cards; empty when the plan could not be read. */
+  columns: OpenColumn[];
 }

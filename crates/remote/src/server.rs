@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use http_body_util::{BodyExt, Full, Limited};
-use hyper::body::{Bytes, Incoming};
+use hyper::body::{Body as _, Bytes, Incoming};
 use hyper::header::{self, HeaderMap, HeaderValue};
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
@@ -28,6 +28,7 @@ use crate::net::{AddressKind, peer_allowed, wanted_addresses};
 use crate::pairing::{PairState, Pairing, PostOutcome, clean_name, is_pair_id, match_word};
 use crate::tailscale::{Identity, Peer, Refusal, fetch_cert};
 use crate::tls::{TlsCert, TlsSource, server_config};
+use crate::traffic::Traffic;
 use crate::webauthn::{Expected, verify_assertion, verify_registration};
 use crate::{RemoteConfig, Request, ServedAddress, assets, socket};
 use base64::Engine as _;
@@ -69,6 +70,8 @@ pub struct Shared {
     per_address: Mutex<HashMap<IpAddr, usize>>,
     /// Who Tailscale peers are; only this PC's own account gets past a Tailscale listener.
     pub identity: Identity,
+    /// The same counter as `State::hub.traffic`, readable without the state lock.
+    pub traffic: Arc<Traffic>,
 }
 
 pub struct State {
@@ -86,14 +89,16 @@ pub struct State {
 impl Shared {
     pub fn new(config: RemoteConfig, requests: async_channel::Sender<Request>) -> Self {
         let devices = DeviceStore::load(config.devices_file.clone(), unix_now());
+        let traffic = Arc::new(Traffic::default());
         Self {
+            traffic: traffic.clone(),
             identity: Identity::new(config.whois.clone()),
             config,
             state: Mutex::new(State {
                 addresses: Vec::new(),
                 pairing: Pairing::default(),
                 devices,
-                hub: Hub::default(),
+                hub: Hub::new(traffic),
                 locks: Locks::default(),
                 tls: None,
                 tls_problem: None,
@@ -694,6 +699,14 @@ async fn handle(
         (_, p) if p.starts_with("/api/") => empty(&ctx, StatusCode::NOT_FOUND, true),
         _ => empty(&ctx, StatusCode::NOT_FOUND, false),
     };
+    if let Some(n) = res.body().size_hint().exact().filter(|n| *n > 0) {
+        let label = if path.starts_with("/api/") {
+            "http: api"
+        } else {
+            "http: page files"
+        };
+        ctx.shared.traffic.sent(label, n as usize);
+    }
     Ok(res)
 }
 

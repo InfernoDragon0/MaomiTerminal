@@ -21,6 +21,7 @@ mod server;
 mod socket;
 mod tailscale;
 mod tls;
+mod traffic;
 mod types;
 mod webauthn;
 
@@ -34,6 +35,7 @@ pub use net::AddressKind;
 pub use pairing::PairingCode;
 pub use tailscale::{Peer as TailscalePeer, WhoisSource};
 pub use tls::TlsSource;
+pub use traffic::{TrafficReport, TrafficRow};
 pub use types::{ActionError, Panel, PanelStatus, Theme};
 
 use server::Shared;
@@ -288,6 +290,15 @@ impl Remote {
     /// One raw chat event of a pane: numbered, buffered for replay and sent to the pane's subscribers.
     pub fn publish(&self, panel_id: &str, event: Value) {
         self.shared.lock().hub.publish(panel_id, event);
+    }
+
+    /// Bytes sent to and read from phones since the start or the last [`Remote::reset_traffic`].
+    pub fn traffic(&self) -> TrafficReport {
+        self.shared.traffic.report()
+    }
+
+    pub fn reset_traffic(&self) {
+        self.shared.traffic.reset();
     }
 
     /// Pushes `chatResync` to the pane's subscribers (the desktop user sent a message).

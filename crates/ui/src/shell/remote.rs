@@ -23,7 +23,7 @@ use maomi_config::RemoteSettings;
 use maomi_remote::{
     ActionError, ActionReply, Panel, Remote, RemoteConfig, RemoteError, Request, TailscalePeer,
 };
-pub(crate) use maomi_remote::{AddressKind, DeviceInfo, PairingCode, ServedAddress};
+pub(crate) use maomi_remote::{AddressKind, DeviceInfo, PairingCode, ServedAddress, TrafficReport};
 use serde_json::{Map, Value, json};
 
 use super::chat::remote_ops::phone_mode;
@@ -271,6 +271,17 @@ pub(crate) fn set_pin(cx: &App, pin: Option<&str>) -> Result<(), &'static str> {
     server(cx)
         .ok_or("Turn Remote control on first.")?
         .set_pin(pin)
+}
+
+/// Bytes sent to phones since the server started or the last reset. None while the server is off.
+pub(crate) fn traffic(cx: &App) -> Option<TrafficReport> {
+    Some(server(cx)?.traffic())
+}
+
+pub(crate) fn reset_traffic(cx: &App) {
+    if let Some(s) = server(cx) {
+        s.reset_traffic();
+    }
 }
 
 /// Why Tailscale is served over plain HTTP; None while HTTPS is served.
@@ -707,6 +718,12 @@ enum Command {
     Switch(Option<String>),
     /// The folder's open board plans.
     Plans,
+    /// More card titles of one column of an open plan.
+    PlanCards {
+        plan_id: String,
+        column: String,
+        offset: usize,
+    },
     /// A sidecar call on the pane's running chat: its name and the arguments after the chat id.
     Sidecar {
         name: &'static str,
@@ -884,15 +901,17 @@ fn run_command(
             .detach();
         }
         Command::Plans => {
-            let plans: Vec<Value> = chat
-                .read(cx)
-                .remote_plans()
-                .into_iter()
-                .map(
-                    |(id, title, progress)| json!({"id": id, "title": title, "progress": progress}),
-                )
-                .collect();
-            reply.send(Ok(json!(plans)));
+            reply.send(Ok(json!(chat.read(cx).remote_plans())));
+        }
+        Command::PlanCards {
+            plan_id,
+            column,
+            offset,
+        } => {
+            let cards = chat.read(cx).remote_plan_cards(&plan_id, &column, offset);
+            reply.send(cards.map(|c| json!(c)).ok_or_else(|| {
+                ActionError::bad_request("this plan is not open on the folder's board")
+            }));
         }
         Command::Sidecar { name, args } => sidecar_call(name, args, &chat, reply, cx),
         Command::FindFiles(query) => {
@@ -1040,7 +1059,8 @@ fn parse_command(name: &str, args: &[Value], facts: &Facts) -> Result<Command, A
     match name {
         "chatSend" | "chatInterrupt" | "chatAnswerPrompt" | "chatConfigure" | "chatModels"
         | "chatCommands" | "chatUsage" | "chatStopTask" | "chatBackgroundTask"
-        | "chatMcpStatus" | "remoteClosePanel" | "chatSessions" | "chatSwitch" | "chatPlans" => {
+        | "chatMcpStatus" | "remoteClosePanel" | "chatSessions" | "chatSwitch" | "chatPlans"
+        | "chatPlanCards" => {
             if owner != Some(facts.chat_id.as_str()) {
                 return Err(ActionError::unknown_chat());
             }
@@ -1077,6 +1097,20 @@ fn parse_command(name: &str, args: &[Value], facts: &Facts) -> Result<Command, A
         "remoteClosePanel" => Ok(Command::ClosePanel),
         "chatSessions" => Ok(Command::Sessions),
         "chatPlans" => Ok(Command::Plans),
+        "chatPlanCards" => {
+            let (Some(plan_id), Some(column), Some(offset)) = (
+                arg(1).as_str().filter(|s| is_short_id(s, "p-")),
+                arg(2).as_str(),
+                arg(3).as_u64().and_then(|n| usize::try_from(n).ok()),
+            ) else {
+                return bad("chatPlanCards takes a plan id, a column and an offset");
+            };
+            Ok(Command::PlanCards {
+                plan_id: plan_id.to_owned(),
+                column: column.to_owned(),
+                offset,
+            })
+        }
         "chatSwitch" => match arg(1) {
             Value::Null => Ok(Command::Switch(None)),
             Value::String(id) if is_safe_id(id) => Ok(Command::Switch(Some(id.clone()))),
