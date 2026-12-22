@@ -2,7 +2,6 @@
 //! [`crate::image_preview`]; text shows read-only with line numbers and syntax colours.
 
 use std::io::{Cursor, Read as _};
-use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -11,9 +10,9 @@ use gpui_kit::component::highlighter::HighlightTheme;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, ClipboardItem, Context, DismissEvent, EventEmitter, FocusHandle, Hsla, Image,
-    ImageFormat, InteractiveElement as _, IntoElement, KeyDownEvent, ListHorizontalSizingBehavior,
-    MouseButton, ParentElement as _, Render, SharedString, Styled as _, StyledText,
-    UniformListScrollHandle, Window, anchored, deferred, div, point, px, uniform_list,
+    ImageFormat, InteractiveElement as _, IntoElement, KeyDownEvent, ListAlignment, ListState,
+    MouseButton, ParentElement as _, Render, SharedString, Styled as _, StyledText, Window,
+    anchored, deferred, div, list, point, px,
 };
 
 use crate::color::Color;
@@ -77,8 +76,6 @@ struct Text {
     lines: Vec<SharedString>,
     /// Per line; empty when the file is not coloured.
     colors: Vec<Spans>,
-    /// The longest line, which sets how far the list scrolls sideways.
-    widest: usize,
     /// What "Copy text" copies.
     source: String,
     /// Only the start of the file was read.
@@ -93,7 +90,8 @@ pub struct QuickLook {
     focus: FocusHandle,
     /// Gets the focus back on close.
     previous: Option<FocusHandle>,
-    scroll: UniformListScrollHandle,
+    /// Wrapped lines differ in height, so each row is measured.
+    rows: ListState,
 }
 
 impl EventEmitter<DismissEvent> for QuickLook {}
@@ -127,7 +125,10 @@ impl QuickLook {
                         Arc::new(image),
                         Some(this.path.clone()),
                     ))),
-                    Ok(Loaded::Text(text)) => Content::Text(Rc::new(text)),
+                    Ok(Loaded::Text(text)) => {
+                        this.rows.reset(text.lines.len());
+                        Content::Text(Rc::new(text))
+                    }
                     Err(err) => Content::Failed(err.into()),
                 };
                 cx.notify();
@@ -140,7 +141,7 @@ impl QuickLook {
             content: Content::Loading,
             focus: cx.focus_handle(),
             previous: None,
-            scroll: UniformListScrollHandle::new(),
+            rows: ListState::new(0, ListAlignment::Top, px(200.)),
         }
     }
 
@@ -209,7 +210,7 @@ impl QuickLook {
                 cx.emit(DismissEvent)
             }));
         let body = match (&self.content, text) {
-            (_, Some(text)) => self.render_text(text, cx),
+            (_, Some(text)) => self.render_text(text),
             (Content::Failed(err), _) => note(err.clone(), p.err.to_hsla()),
             _ => note("Loading…", p.muted.to_hsla()),
         };
@@ -253,26 +254,14 @@ impl QuickLook {
             .into_any_element()
     }
 
-    fn render_text(&self, text: Rc<Text>, cx: &mut Context<Self>) -> AnyElement {
+    fn render_text(&self, text: Rc<Text>) -> AnyElement {
         let gutter = px(text.lines.len().to_string().len() as f32 * 8. + 24.);
-        let (count, widest) = (text.lines.len(), text.widest);
-        uniform_list(
-            "quick-look-lines",
-            count,
-            cx.processor(move |_, range: Range<usize>, _, cx| {
-                let p = Theme::current(cx).palette();
-                range
-                    .map(|ix| line(&text, ix, gutter, p))
-                    .collect::<Vec<_>>()
-            }),
-        )
-        .track_scroll(&self.scroll)
-        .with_width_from_item(Some(widest))
-        .with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained)
+        list(self.rows.clone(), move |ix, _, cx| {
+            line(&text, ix, gutter, Theme::current(cx).palette())
+        })
         .flex_1()
         .min_h_0()
         .py(px(6.))
-        .font_family(TERMINAL_FAMILY)
         .into_any_element()
     }
 }
@@ -306,9 +295,11 @@ fn line(text: &Text, ix: usize, gutter: gpui_kit::Pixels, p: &Palette) -> AnyEle
     let colors = text.colors.get(ix).cloned().unwrap_or_default();
     div()
         .flex()
-        .items_center()
-        .h(px(LINE_HEIGHT))
-        .whitespace_nowrap()
+        .w_full()
+        .min_h(px(LINE_HEIGHT))
+        .line_height(px(LINE_HEIGHT))
+        // `list` does not pass its own text style to the rows.
+        .font_family(TERMINAL_FAMILY)
         .child(
             div()
                 .flex_none()
@@ -320,7 +311,8 @@ fn line(text: &Text, ix: usize, gutter: gpui_kit::Pixels, p: &Palette) -> AnyEle
         )
         .child(
             div()
-                .flex_none()
+                .flex_1()
+                .min_w_0()
                 .pr(px(16.))
                 .child(StyledText::new(content).with_highlights(colors)),
         )
@@ -399,16 +391,10 @@ fn load_text(path: &Path, theme: &HighlightTheme) -> Result<Text, String> {
         true => vec!["".into()],
         false => source.lines().map(display_line).collect(),
     };
-    let widest = lines
-        .iter()
-        .enumerate()
-        .max_by_key(|(_, line)| line.chars().count())
-        .map_or(0, |(ix, _)| ix);
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     Ok(Text {
         colors: syntax::highlight_lines(&name, &lines, theme),
         lines,
-        widest,
         source,
         cut,
     })
