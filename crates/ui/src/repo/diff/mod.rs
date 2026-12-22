@@ -5,7 +5,7 @@ mod model;
 pub mod syntax;
 mod words;
 
-pub use model::{DiffModel, DiffRow, Layout, LineView, sanitize_line};
+pub use model::{DiffModel, DiffRow, Layout, LineView, display_text, sanitize_line};
 
 use gpui_kit::{
     AnyElement, Div, Hsla, IntoElement as _, ParentElement as _, SharedString, Styled as _,

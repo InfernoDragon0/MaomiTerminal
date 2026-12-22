@@ -99,6 +99,46 @@ pub fn highlight(model: &mut DiffModel, path: &[u8], theme: &HighlightTheme) {
     }
 }
 
+/// Colours for each line of a whole file (`name` picks the language); empty when the language
+/// is unknown or the file is over [`MAX_TOTAL`] or has a line over [`MAX_LINE`].
+pub fn highlight_lines(
+    name: &str,
+    lines: &[gpui_kit::SharedString],
+    theme: &HighlightTheme,
+) -> Vec<Spans> {
+    let total: usize = lines.iter().map(|line| line.len() + 1).sum();
+    if total > MAX_TOTAL || lines.iter().any(|line| line.len() > MAX_LINE) {
+        return Vec::new();
+    }
+    let Some(syntax) = syntax_for(name.as_bytes()) else {
+        return Vec::new();
+    };
+    let mut text = String::with_capacity(total);
+    for line in lines {
+        text.push_str(line);
+        text.push('\n');
+    }
+    let styles = styles(syntax, &text, theme);
+    let mut start = 0;
+    let mut first = 0;
+    lines
+        .iter()
+        .map(|line| {
+            let range = start..start + line.len();
+            start = range.end + 1;
+            // Styles are in text order, so each line continues where the last one ended.
+            while styles.get(first).is_some_and(|(r, _)| r.end <= range.start) {
+                first += 1;
+            }
+            let count = styles[first..]
+                .iter()
+                .take_while(|(r, _)| r.start < range.end)
+                .count();
+            clip(&styles[first..first + count], &range)
+        })
+        .collect()
+}
+
 fn styles(syntax: &SyntaxReference, text: &str, theme: &HighlightTheme) -> Spans {
     let mut state = ParseState::new(syntax);
     let mut stack = ScopeStack::new();
@@ -170,7 +210,7 @@ fn category(stack: &ScopeStack) -> Option<&'static str> {
 }
 
 /// The styles overlapping `line`, shifted to start at 0.
-fn clip(styles: &Spans, line: &Range<usize>) -> Spans {
+fn clip(styles: &[(Range<usize>, HighlightStyle)], line: &Range<usize>) -> Spans {
     styles
         .iter()
         .filter(|(r, s)| {
@@ -229,6 +269,20 @@ mod tests {
     use super::*;
     use gpui_kit::hsla;
     use maomi_git::parse::diff;
+
+    #[test]
+    fn whole_file_lines_are_coloured_separately() {
+        let lines = ["/* a", "b */", "let x = 1;", ""].map(Into::into);
+        let spans = highlight_lines("x.rs", &lines, &HighlightTheme::default_dark());
+        assert_eq!(spans.len(), 4);
+        // The comment carries over the line break.
+        assert_eq!(spans[1][0].0, 0..2);
+        assert!(!spans[2].is_empty() && spans[3].is_empty());
+        for (line, spans) in lines.iter().zip(&spans) {
+            assert!(spans.iter().all(|(r, _)| r.end <= line.len()));
+        }
+        assert!(highlight_lines("x.unknown", &lines, &HighlightTheme::default_dark()).is_empty());
+    }
 
     #[test]
     fn extensions() {

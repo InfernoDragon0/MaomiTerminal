@@ -6,6 +6,7 @@ pub mod conflicts;
 pub mod detect;
 pub mod dll_search;
 pub mod error;
+pub mod folder_watch;
 pub mod graph;
 mod guard;
 pub mod history_ops;

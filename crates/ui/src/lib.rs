@@ -11,6 +11,7 @@ mod editor;
 mod fonts;
 mod image_preview;
 mod palette;
+mod recycle;
 mod repo;
 pub mod settings;
 pub mod shell;

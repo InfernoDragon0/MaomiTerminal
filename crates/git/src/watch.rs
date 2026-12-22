@@ -232,7 +232,7 @@ pub async fn git_dir(runner: &GitRunner, root: &Path) -> Result<PathBuf> {
     Ok(out.trim().to_path_lossy().into_owned())
 }
 
-fn notify_error(err: notify::Error) -> GitError {
+pub(crate) fn notify_error(err: notify::Error) -> GitError {
     GitError::Io(std::io::Error::other(err))
 }
 

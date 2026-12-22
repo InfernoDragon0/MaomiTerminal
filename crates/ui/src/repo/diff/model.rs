@@ -161,7 +161,7 @@ impl DiffModel {
 }
 
 /// Lossy UTF-8 with tabs expanded, a trailing `\r` dropped and control characters escaped.
-fn display_text(bytes: &[u8]) -> SharedString {
+pub fn display_text(bytes: &[u8]) -> SharedString {
     let text = String::from_utf8_lossy(bytes);
     let text = text.strip_suffix('\r').unwrap_or(&text);
     let text = sanitize_line(text);

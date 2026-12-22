@@ -601,7 +601,22 @@ fn open(dialog: PromptDialog, window: &mut Window, cx: &mut App) {
         }
     });
     window.open_dialog(cx, move |d, _, _| {
-        d.title(title.clone()).w(px(460.)).child(view.clone())
+        let prompt = view.clone();
+        d.title(title.clone())
+            .w(px(460.))
+            .child(view.clone())
+            // Enter reaches the dialog too, which would close it before the field's own
+            // event gets to answer.
+            .on_ok(move |_, window, cx| {
+                prompt.update(cx, |view, cx| {
+                    let asks_text = !view.dialog.fields.is_empty();
+                    if asks_text {
+                        view.submit(window, cx);
+                    }
+                    // `submit` closes the dialog itself.
+                    !asks_text
+                })
+            })
     });
 }
 

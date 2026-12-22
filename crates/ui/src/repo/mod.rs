@@ -32,7 +32,7 @@ pub enum RepoState {
 
 /// Is `dir` a folder the hub may run git in: absolute, existing and local (WSL shares count as
 /// local).
-fn followable(dir: &Path) -> bool {
+pub(crate) fn followable(dir: &Path) -> bool {
     dir.is_absolute() && !is_remote_unc(&dir.to_string_lossy()) && dir.is_dir()
 }
 

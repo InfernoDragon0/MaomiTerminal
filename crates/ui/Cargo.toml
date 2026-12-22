@@ -36,9 +36,10 @@ syntect = { version = "5", default-features = false, features = ["parsing", "reg
 two-face = { version = "0.5", default-features = false, features = ["syntect-fancy"] }
 
 [target.'cfg(windows)'.dependencies]
-# Pinning a standalone window on top (src/window_ext.rs, the only unsafe code here).
+# Pinning a standalone window on top (src/window_ext.rs) and the Recycle Bin (src/recycle.rs),
+# the only unsafe code here.
 raw-window-handle = "0.6"
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [lints]
 workspace = true

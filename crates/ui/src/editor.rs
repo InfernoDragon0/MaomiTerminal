@@ -40,6 +40,26 @@ pub fn open_file(path: &Path, line: Option<u32>, cx: &mut App) {
     }
 }
 
+/// Opens `path` (a file or folder) in the code editor, whatever its type; false when none is
+/// set or found.
+pub fn open_in_editor(path: &Path, cx: &App) -> bool {
+    let command = settings::config(cx).editor.command;
+    editor_argv(command.as_deref(), path, None, find_program).is_some_and(|argv| spawn(&argv))
+}
+
+/// Shows Windows' "Open with" app picker for a file.
+#[cfg(windows)]
+pub fn choose_app(path: &Path) -> std::io::Result<()> {
+    use std::os::windows::process::CommandExt as _;
+    let system = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+    // The entry point takes the rest of the command line as the path, without quotes.
+    Command::new(Path::new(&system).join(r"System32\rundll32.exe"))
+        .raw_arg("shell32.dll,OpenAs_RunDLL")
+        .raw_arg(path)
+        .spawn()
+        .map(drop)
+}
+
 /// Whether `path` skips the code editor: a [`VIEWED`] type named without a line. With a line
 /// (`page.html:12`) the link points into the source, so the editor opens it.
 fn opens_in_viewer(path: &Path, line: Option<u32>) -> bool {

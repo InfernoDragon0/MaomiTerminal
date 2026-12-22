@@ -353,7 +353,7 @@ pub(crate) fn render<V: 'static>(
         .into_any_element()
 }
 
-fn button<V: 'static>(
+pub(crate) fn button<V: 'static>(
     id: &'static str,
     label: &'static str,
     p: &crate::Palette,
