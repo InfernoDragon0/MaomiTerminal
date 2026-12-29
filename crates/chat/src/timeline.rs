@@ -84,6 +84,13 @@ pub fn merge_newest(current: Vec<Entry>, page: Vec<Entry>) -> (Vec<Entry>, bool)
     }
 }
 
+/// `entries` ending with `unsaved` (see [`crate::state::ChatSession::unsaved`]) in place of the
+/// unsaved blocks shown before.
+pub fn show_unsaved(entries: &mut Vec<Entry>, unsaved: &[Entry]) {
+    entries.retain(|e| !e.is_live());
+    entries.extend_from_slice(unsaved);
+}
+
 /// Ids of the calls still running: the pending calls at the end of the timeline.
 pub fn live_tool_ids(entries: &[Entry], running: bool) -> HashSet<String> {
     let mut out = HashSet::new();

@@ -123,6 +123,9 @@ pub struct ChatPanel {
     /// Cursor of the next older page; None at the start of the file.
     earlier: Option<u64>,
     loaded_tick: Option<u64>,
+    /// Reads since the last event that still found blocks missing from the transcript.
+    rereads: u32,
+    reread: Option<Task<()>>,
     reading: bool,
     board: Option<Arc<ChatBoard>>,
     loadout: Loadout,
@@ -227,6 +230,8 @@ impl ChatPanel {
             entries: Rc::new(Vec::new()),
             earlier: None,
             loaded_tick: None,
+            rereads: 0,
+            reread: None,
             reading: false,
             board: None,
             loadout: Loadout::default(),
@@ -543,7 +548,7 @@ impl ChatPanel {
             && self.entries.is_empty()
             && self.pending.is_empty()
             && self.session.local.is_empty()
-            && self.session.replies.is_empty()
+            && self.session.unsaved.is_empty()
             && self.session.streaming.is_none()
             && !self.session.is_busy()
     }
@@ -607,6 +612,8 @@ impl ChatPanel {
             self.loaded_tick = None;
         }
         if self.session.transcript_tick != tick || self.loaded_tick.is_none() {
+            timeline::show_unsaved(Rc::make_mut(&mut self.entries), &self.session.unsaved);
+            self.rereads = 0;
             self.reload_transcript(cx);
         }
         self.changed(cx);
@@ -687,12 +694,15 @@ impl ChatPanel {
             _ = this.update(cx, |chat, cx| {
                 chat.reading = false;
                 chat.loaded_tick = Some(tick);
-                let first = chat.entries.is_empty();
-                let current = std::mem::take(Rc::make_mut(&mut chat.entries));
-                let (merged, reset) = timeline::merge_newest(current, page.entries);
+                let mut current = std::mem::take(Rc::make_mut(&mut chat.entries));
+                timeline::show_unsaved(&mut current, &[]);
+                let first = current.is_empty();
+                let (mut merged, reset) = timeline::merge_newest(current, page.entries);
                 if reset || first {
                     chat.earlier = page.prev_cursor;
                 }
+                chat.session.drop_saved(&merged);
+                timeline::show_unsaved(&mut merged, &chat.session.unsaved);
                 chat.entries = Rc::new(merged);
                 chat.board = board.map(Arc::new);
                 chat.loadout = loadout;
@@ -701,11 +711,29 @@ impl ChatPanel {
                 }
                 if chat.session.transcript_tick != tick {
                     chat.reload_transcript(cx);
+                } else {
+                    chat.reread_later(cx);
                 }
                 chat.changed(cx);
             });
         })
         .detach();
+    }
+
+    /// Claude Code writes its transcript up to seconds late, and after a turn's last block no
+    /// event asks for another read: reads again, ever slower, while blocks are missing.
+    fn reread_later(&mut self, cx: &mut Context<Self>) {
+        const MAX_REREADS: u32 = 10;
+        self.reread = None;
+        if self.session.unsaved.is_empty() || self.rereads >= MAX_REREADS {
+            return;
+        }
+        let delay = std::time::Duration::from_millis(300 << self.rereads.min(4));
+        self.rereads += 1;
+        self.reread = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(delay).await;
+            _ = this.update(cx, |chat, cx| chat.reload_transcript(cx));
+        }));
     }
 
     fn load_board(&mut self, cx: &mut Context<Self>) {

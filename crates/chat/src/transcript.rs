@@ -115,6 +115,8 @@ pub struct Meta {
     pub key: String,
     pub at: u64,
     pub uuid: Option<String>,
+    /// The API message an assistant line belongs to.
+    pub msg_id: Option<String>,
     pub sidechain: bool,
     /// Output tokens of the API response this entry opens.
     pub output_tokens: Option<u64>,
@@ -1460,6 +1462,94 @@ fn tool_of(b: &Value, input_ref: Ref, prompt_ref: Ref) -> Tool {
     tool
 }
 
+/// Key prefix of [`live_entry`] entries.
+const LIVE_KEY: &str = "live:";
+
+/// A finished block the chat reported, as the entry it will be once the transcript has it.
+/// Claude Code writes transcript lines late, so the timeline shows these until then.
+pub fn live_entry(
+    id: &str,
+    at: u64,
+    message_id: &str,
+    model: &str,
+    block: &crate::protocol::Block,
+) -> Option<Entry> {
+    use crate::protocol::Block as Live;
+    // Points at no line: opening the fold reads nothing until the transcript entry takes over.
+    let r = |part: Part| Ref {
+        offset: u64::MAX,
+        block: 0,
+        part,
+        uuid: None,
+    };
+    let kind = match block {
+        Live::Text { text } => {
+            let (text, truncated) = clip(text.trim(), TEXT_MAX_CHARS);
+            (!text.is_empty()).then_some(Kind::Assistant {
+                text,
+                truncated,
+                refs: Vec::new(),
+            })?
+        }
+        Live::Thinking { text } => {
+            let (text, truncated) = clip(text.trim(), PREVIEW_CHARS);
+            (!text.is_empty()).then_some(Kind::Thinking {
+                text,
+                truncated,
+                empty: false,
+                r#ref: None,
+            })?
+        }
+        Live::ToolUse {
+            id, name, input, ..
+        } => {
+            // A long input arrives cut and does not parse; the row then shows only the name.
+            let input = serde_json::from_str(input).unwrap_or(Value::Null);
+            let b = json!({ "id": id, "name": name, "input": input });
+            Kind::Tool(Box::new(tool_of(&b, r(Part::Input), r(Part::Prompt))))
+        }
+    };
+    Some(Entry {
+        meta: Meta {
+            key: format!("{LIVE_KEY}{id}"),
+            at,
+            msg_id: Some(message_id.to_owned()),
+            model: Some(model.to_owned()).filter(|m| !m.is_empty()),
+            ..Meta::default()
+        },
+        kind,
+    })
+}
+
+impl Entry {
+    /// Made by [`live_entry`], not read from the transcript.
+    pub fn is_live(&self) -> bool {
+        self.meta.key.starts_with(LIVE_KEY)
+    }
+
+    /// Whether this transcript entry holds the block `live` was made from.
+    pub fn covers(&self, live: &Entry) -> bool {
+        let holds = |whole: &str, cut: bool, part: &str| {
+            let part: String = part.trim_end_matches('…').chars().take(200).collect();
+            cut || whole.contains(part.trim_end())
+        };
+        match (&self.kind, &live.kind) {
+            (Kind::Tool(a), Kind::Tool(b)) => a.id == b.id,
+            _ if self.meta.msg_id != live.meta.msg_id => false,
+            (
+                Kind::Assistant {
+                    text, truncated, ..
+                },
+                Kind::Assistant { text: part, .. },
+            ) => holds(text, *truncated, part),
+            (Kind::Thinking { text, .. }, Kind::Thinking { text: part, .. }) => {
+                holds(text, false, part)
+            }
+            _ => false,
+        }
+    }
+}
+
 /// Structured details from a result's `toolUseResult`.
 fn apply_hints(tool: &mut Tool, model: &mut Option<String>, tur: Option<&Obj>, text: &str) {
     if !tool.questions.is_empty() {
@@ -1600,6 +1690,7 @@ fn build_entries(recs: Vec<Rec>) -> Vec<Entry> {
             ),
             at: time_of(o),
             uuid: uuid.clone(),
+            msg_id: rec.msg_id.clone(),
             sidechain: o.get("isSidechain") == Some(&Value::Bool(true)),
             ..Meta::default()
         };

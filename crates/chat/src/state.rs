@@ -15,10 +15,11 @@ use crate::protocol::{
     Block, ContextUsage, Event, EventMessage, Image, Mode, ModelInfo, ModelUsage, Prompt,
     ResultImage, State, Task, UsageWindow,
 };
+use crate::transcript::{self, Entry, Kind, ToolStatus};
 use crate::usage;
 
-/// Finished replies kept for the gap before the transcript has them.
-const MAX_REPLIES: usize = 20;
+/// Finished blocks kept for the gap before the transcript has them.
+const MAX_UNSAVED: usize = 50;
 /// How long a settled prompt is remembered (a hook's twin request may still show).
 const SETTLED_KEEP_MS: u64 = 120_000;
 const MAX_SETTLED: usize = 20;
@@ -131,8 +132,8 @@ pub struct ChatSession {
     pub local: Vec<LocalMessage>,
     /// The main thread's reply while it streams.
     pub streaming: Option<Reply>,
-    /// Finished main-thread replies (newest last) until the transcript has them.
-    pub replies: Vec<Reply>,
+    /// Finished main-thread blocks (newest last) until the transcript has them.
+    pub unsaved: Vec<Entry>,
     /// Images of tool results by `tool_use` id (the transcript keeps no image data).
     pub images: HashMap<String, Vec<ResultImage>>,
     /// Main-thread tool calls without a result yet, in start order: (id, progress phrase).
@@ -278,22 +279,13 @@ impl ChatSession {
                             });
                         }
                     }
-                    let text = blocks
-                        .iter()
-                        .filter_map(|b| match b {
-                            Block::Text { text } => Some(text.as_str()),
-                            _ => None,
-                        })
-                        .collect::<Vec<_>>()
-                        .join("\n\n");
-                    if !text.is_empty() {
-                        self.replies.push(Reply {
-                            message_id: message_id.clone(),
-                            text,
-                        });
-                        if self.replies.len() > MAX_REPLIES {
-                            self.replies.drain(..self.replies.len() - MAX_REPLIES);
-                        }
+                    self.unsaved
+                        .extend(blocks.iter().enumerate().filter_map(|(i, b)| {
+                            let id = format!("{now}:{}:{i}", msg.seq);
+                            transcript::live_entry(&id, now, message_id, model, b)
+                        }));
+                    if self.unsaved.len() > MAX_UNSAVED {
+                        self.unsaved.drain(..self.unsaved.len() - MAX_UNSAVED);
                     }
                     if !model.is_empty() {
                         self.model.clone_from(model);
@@ -303,9 +295,21 @@ impl ChatSession {
             }
             Event::ToolResult {
                 tool_use_id,
+                is_error,
                 images,
                 ..
             } => {
+                for e in &mut self.unsaved {
+                    if let Kind::Tool(t) = &mut e.kind
+                        && t.id == *tool_use_id
+                    {
+                        t.status = if *is_error {
+                            ToolStatus::Error
+                        } else {
+                            ToolStatus::Ok
+                        };
+                    }
+                }
                 self.running.retain(|(id, _)| id != tool_use_id);
                 self.shells.retain(|s| s.tool_use_id != *tool_use_id);
                 if !images.is_empty() {
@@ -403,6 +407,18 @@ impl ChatSession {
             Event::Retry { .. } | Event::Unknown => {}
         }
         self.activity = self.activity_line();
+    }
+
+    /// Drops the unsaved blocks `entries` (read from the transcript) has. Lines are written in
+    /// order, so everything before a saved block is saved too.
+    pub fn drop_saved(&mut self, entries: &[Entry]) {
+        let last = self
+            .unsaved
+            .iter()
+            .rposition(|u| entries.iter().rev().any(|e| e.covers(u)));
+        if let Some(last) = last {
+            self.unsaved.drain(..=last);
+        }
     }
 
     /// Moves `prompts` (already out of the waiting list) into the settled list.
@@ -838,7 +854,8 @@ mod tests {
             5,
         );
         assert!(s.streaming.is_none());
-        assert_eq!(s.replies[0].text, "Hello");
+        assert_eq!(s.unsaved.len(), 2);
+        assert!(matches!(&s.unsaved[0].kind, Kind::Assistant { text, .. } if text == "Hello"));
         assert_eq!(s.activity, "Run the tests…");
         assert_eq!(s.shells[0].label, "Run the tests");
         s.apply(
@@ -857,6 +874,19 @@ mod tests {
         );
         assert!(s.shells.is_empty());
         assert_eq!(s.activity, "Thinking…");
+        assert!(matches!(&s.unsaved[1].kind, Kind::Tool(t) if t.status == ToolStatus::Ok));
+
+        // The same words in another message do not count as saved.
+        let saved = |message_id: &str| {
+            let block = Block::Text {
+                text: "Hello".into(),
+            };
+            transcript::live_entry("x", 9, message_id, "", &block).unwrap()
+        };
+        s.drop_saved(&[saved("m0")]);
+        assert_eq!(s.unsaved.len(), 2);
+        s.drop_saved(&[saved("m1")]);
+        assert_eq!(s.unsaved.len(), 1);
     }
 
     #[test]

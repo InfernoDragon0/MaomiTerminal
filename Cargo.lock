@@ -4737,6 +4737,7 @@ version = "0.6.3"
 dependencies = [
  "async-channel",
  "chrono",
+ "futures-lite",
  "maomi-workbench",
  "regex",
  "serde",

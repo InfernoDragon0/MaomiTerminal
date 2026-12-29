@@ -17,5 +17,8 @@ regex = "1"
 # Local clock times ("9:58") in the chat.
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 
+[dev-dependencies]
+futures-lite = "2.6"
+
 [lints]
 workspace = true
